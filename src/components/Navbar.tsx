@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { auth, onAuthStateChanged } from '../firebase';
 import { signIn, logout, subscribeToUser } from '../firebaseService';
-import { LogIn, LogOut, User as UserIcon, Menu, X, LayoutDashboard, Bell } from 'lucide-react';
+import { LogIn, LogOut, User as UserIcon, Menu, X, LayoutDashboard, Bell, MessageSquare } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Link, useLocation } from 'react-router-dom';
 import { User } from '../types';
@@ -80,6 +80,13 @@ export default function Navbar() {
             
             {user ? (
               <div className="flex items-center space-x-4">
+                <Link 
+                  to="/messages"
+                  className="p-2 text-zinc-400 hover:text-white transition-colors"
+                  title="Messages"
+                >
+                  <MessageSquare className="w-5 h-5" />
+                </Link>
                 <NotificationBell uid={user.uid} />
                 <Link 
                   to={dashboardPath}
@@ -151,6 +158,14 @@ export default function Navbar() {
             <div className="pt-4 border-t border-zinc-800">
               {user ? (
                 <div className="space-y-4">
+                  <Link 
+                    to="/messages"
+                    onClick={() => setIsMenuOpen(false)}
+                    className="flex items-center space-x-2 text-zinc-300"
+                  >
+                    <MessageSquare className="w-5 h-5" />
+                    <span>Messages</span>
+                  </Link>
                   <Link 
                     to={dashboardPath} 
                     onClick={() => setIsMenuOpen(false)}

@@ -1,5 +1,5 @@
-import { auth, db, googleProvider, signInWithPopup, signOut, onAuthStateChanged, doc, getDoc, setDoc, collection, addDoc, query, orderBy, onSnapshot, where, getDocFromServer, Timestamp, getDocs } from './firebase';
-import { User, Lead, CreatorApplication, Payment, CampaignBrief, Notification } from './types';
+import { auth, db, googleProvider, signInWithPopup, signOut, onAuthStateChanged, doc, getDoc, setDoc, collection, addDoc, query, orderBy, onSnapshot, where, getDocFromServer, Timestamp, getDocs, limit, updateDoc, deleteDoc } from './firebase';
+import { User, Lead, CreatorApplication, Payment, CampaignBrief, Notification, Chat, Message, Block } from './types';
 
 export enum OperationType {
   CREATE = 'create',
@@ -341,6 +341,15 @@ export const createPayment = async (paymentData: Omit<Payment, 'id' | 'createdAt
   }
 };
 
+export const getBriefApplications = (briefId: string, callback: (apps: CreatorApplication[]) => void) => {
+  const path = 'creatorApplications';
+  const q = query(collection(db, path), where('briefId', '==', briefId));
+  return onSnapshot(q, (snapshot) => {
+    const apps = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as CreatorApplication));
+    callback(apps);
+  }, (error) => handleFirestoreError(error, OperationType.LIST, path));
+};
+
 export const getAllCampaignBriefs = (callback: (briefs: CampaignBrief[]) => void) => {
   const path = 'campaignBriefs';
   const q = query(collection(db, path), orderBy('createdAt', 'desc'));
@@ -442,4 +451,182 @@ export const notifyAdmins = async (title: string, message: string, link?: string
   } catch (error) {
     console.error('Error notifying admins:', error);
   }
+};
+
+// Chat Functions
+export const getOrCreateChat = async (participantIds: string[], briefId?: string) => {
+  if (participantIds.length !== 2) {
+    throw new Error('Only 1-on-1 chats are supported.');
+  }
+  const path = 'chats';
+  try {
+    // Check for existing chat between these participants
+    const q = query(
+      collection(db, path),
+      where('participants', 'array-contains', participantIds[0])
+    );
+    const snapshot = await getDocs(q);
+    const existingChat = snapshot.docs.find(doc => {
+      const data = doc.data() as Chat;
+      return data.participants.length === 2 && data.participants.includes(participantIds[1]);
+    });
+
+    if (existingChat) {
+      return existingChat.id;
+    }
+
+    // Create new chat
+    const newChat: Omit<Chat, 'id'> = {
+      participants: participantIds,
+      lastMessageAt: new Date().toISOString(),
+      briefId
+    };
+    const docRef = await addDoc(collection(db, path), {
+      ...newChat,
+      lastMessageAt: Timestamp.now()
+    });
+    return docRef.id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+};
+
+export const sendMessage = async (chatId: string, senderId: string, text: string) => {
+  const path = `chats/${chatId}/messages`;
+  try {
+    const message: Omit<Message, 'id'> = {
+      chatId,
+      senderId,
+      text,
+      createdAt: new Date().toISOString(),
+      read: false
+    };
+    
+    // Add message
+    await addDoc(collection(db, 'chats', chatId, 'messages'), {
+      ...message,
+      createdAt: Timestamp.now()
+    });
+
+    // Update chat last message
+    const chatRef = doc(db, 'chats', chatId);
+    await updateDoc(chatRef, {
+      lastMessage: text,
+      lastMessageAt: Timestamp.now()
+    });
+
+    // Notify recipient
+    const chatDoc = await getDoc(chatRef);
+    if (chatDoc.exists()) {
+      const chatData = chatDoc.data() as Chat;
+      const recipientId = chatData.participants.find(id => id !== senderId);
+      if (recipientId) {
+        await createNotification({
+          uid: recipientId,
+          title: 'New Message',
+          message: text.length > 50 ? text.substring(0, 47) + '...' : text,
+          type: 'info',
+          read: false,
+          createdAt: new Date().toISOString(),
+          link: `/messages?chatId=${chatId}`
+        });
+      }
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+};
+
+export const getUserChats = (uid: string, callback: (chats: Chat[]) => void) => {
+  const path = 'chats';
+  const q = query(
+    collection(db, path),
+    where('participants', 'array-contains', uid),
+    orderBy('lastMessageAt', 'desc')
+  );
+  return onSnapshot(q, (snapshot) => {
+    const chats = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Chat));
+    callback(chats);
+  }, (error) => handleFirestoreError(error, OperationType.LIST, path));
+};
+
+export const getChatMessages = (chatId: string, callback: (messages: Message[]) => void) => {
+  const path = `chats/${chatId}/messages`;
+  const q = query(
+    collection(db, 'chats', chatId, 'messages'),
+    orderBy('createdAt', 'asc')
+  );
+  return onSnapshot(q, (snapshot) => {
+    const messages = snapshot.docs.map(doc => {
+      const data = doc.data();
+      return { 
+        id: doc.id, 
+        ...data,
+        createdAt: data.createdAt?.toDate?.()?.toISOString() || data.createdAt
+      } as Message;
+    });
+    callback(messages);
+  }, (error) => handleFirestoreError(error, OperationType.LIST, path));
+};
+
+export const markMessageAsRead = async (chatId: string, messageId: string) => {
+  const path = `chats/${chatId}/messages/${messageId}`;
+  try {
+    const messageRef = doc(db, 'chats', chatId, 'messages', messageId);
+    await updateDoc(messageRef, { read: true });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+};
+
+export const blockUser = async (blockerId: string, blockedId: string) => {
+  const path = `blocks/${blockerId}_${blockedId}`;
+  try {
+    const blockRef = doc(db, 'blocks', `${blockerId}_${blockedId}`);
+    await setDoc(blockRef, {
+      blockerId,
+      blockedId,
+      createdAt: Timestamp.now()
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+};
+
+export const unblockUser = async (blockerId: string, blockedId: string) => {
+  const path = `blocks/${blockerId}_${blockedId}`;
+  try {
+    const blockRef = doc(db, 'blocks', `${blockerId}_${blockedId}`);
+    await deleteDoc(blockRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+};
+
+export const isUserBlocked = async (blockerId: string, blockedId: string) => {
+  const path = `blocks/${blockerId}_${blockedId}`;
+  try {
+    const blockRef = doc(db, 'blocks', `${blockerId}_${blockedId}`);
+    const blockDoc = await getDoc(blockRef);
+    return blockDoc.exists();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+    return false;
+  }
+};
+
+export const getBlockedUsers = (blockerId: string, callback: (blockedIds: string[]) => void) => {
+  const path = 'blocks';
+  const q = query(collection(db, path), where('blockerId', '==', blockerId));
+  return onSnapshot(q, (snapshot) => {
+    const blockedIds = snapshot.docs.map(doc => (doc.data() as Block).blockedId);
+    callback(blockedIds);
+  }, (error) => handleFirestoreError(error, OperationType.LIST, path));
+};
+
+export const checkAmIBlocked = (blockerId: string, blockedId: string, callback: (isBlocked: boolean) => void) => {
+  const path = `blocks/${blockerId}_${blockedId}`;
+  return onSnapshot(doc(db, 'blocks', `${blockerId}_${blockedId}`), (doc) => {
+    callback(doc.exists());
+  }, (error) => handleFirestoreError(error, OperationType.GET, path));
 };

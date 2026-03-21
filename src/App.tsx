@@ -13,6 +13,7 @@ import DashboardPage from './pages/DashboardPage';
 import CreatorDashboardPage from './pages/CreatorDashboardPage';
 import AdminDashboardPage from './pages/AdminDashboardPage';
 import ApplyPage from './pages/ApplyPage';
+import MessagesPage from './pages/MessagesPage';
 import { testConnection } from './firebaseService';
 
 export default function App() {
@@ -29,6 +30,7 @@ export default function App() {
             <Route path="/" element={<HomePage />} />
             <Route path="/creators" element={<CreatorsPage />} />
             <Route path="/apply" element={<ApplyPage />} />
+            <Route path="/messages" element={<MessagesPage />} />
             <Route path="/dashboard" element={<DashboardPage />} />
             <Route path="/creator-dashboard" element={<CreatorDashboardPage />} />
             <Route path="/admin" element={<AdminDashboardPage />} />

@@ -2,19 +2,22 @@ import { useState, useEffect } from 'react';
 import { auth, db } from '../firebase';
 import { onAuthStateChanged } from 'firebase/auth';
 import { motion, AnimatePresence } from 'motion/react';
-import { LayoutDashboard, Video, BarChart3, Settings, LogIn, AlertCircle, Plus, X, Calendar, DollarSign, FileText } from 'lucide-react';
-import { signIn, subscribeToUser, createCampaignBrief, getClientCampaignBriefs } from '../firebaseService';
-import { User, CampaignBrief } from '../types';
+import { LayoutDashboard, Video, BarChart3, Settings, LogIn, AlertCircle, Plus, X, Calendar, DollarSign, FileText, User as UserIcon, ExternalLink } from 'lucide-react';
+import { signIn, subscribeToUser, createCampaignBrief, getClientCampaignBriefs, getBriefApplications } from '../firebaseService';
+import { User, CampaignBrief, CreatorApplication } from '../types';
 import { Link } from 'react-router-dom';
 import { CAMPAIGN_TEMPLATES, CampaignTemplate } from '../constants';
 import { GoogleGenAI } from "@google/genai";
-import { Sparkles, CheckCircle, Clock as ClockIcon, Globe as GlobeIcon, Package } from 'lucide-react';
+import { Sparkles, CheckCircle, Clock as ClockIcon, Globe as GlobeIcon, Package, Users } from 'lucide-react';
+import MessageButton from '../components/MessageButton';
 
 export default function DashboardPage() {
   const [user, setUser] = useState(auth.currentUser);
   const [userData, setUserData] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [briefs, setBriefs] = useState<CampaignBrief[]>([]);
+  const [briefApplications, setBriefApplications] = useState<Record<string, CreatorApplication[]>>({});
+  const [expandedBrief, setExpandedBrief] = useState<string | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isOptimizing, setIsOptimizing] = useState(false);
@@ -98,7 +101,17 @@ export default function DashboardPage() {
         setLoading(false);
       });
       
-      const unsubBriefs = getClientCampaignBriefs(user.uid, setBriefs);
+      const unsubBriefs = getClientCampaignBriefs(user.uid, (data) => {
+        setBriefs(data);
+        // Subscribe to applications for each brief
+        data.forEach(brief => {
+          if (brief.id) {
+            getBriefApplications(brief.id, (apps) => {
+              setBriefApplications(prev => ({ ...prev, [brief.id!]: apps }));
+            });
+          }
+        });
+      });
       
       return () => {
         unsubscribe();
@@ -231,35 +244,95 @@ export default function DashboardPage() {
             ) : (
               <div className="grid grid-cols-1 gap-4">
                 {briefs.map((brief) => (
-                  <div key={brief.id} className="p-6 bg-zinc-950 rounded-2xl border border-zinc-800 hover:border-emerald-500/30 transition-all">
-                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                      <div>
-                        <h3 className="text-lg font-bold text-white mb-1">{brief.title}</h3>
-                        <p className="text-sm text-zinc-500 line-clamp-1 mb-3">{brief.description}</p>
-                        <div className="flex flex-wrap gap-4">
-                          <div className="flex items-center space-x-2 text-xs text-zinc-400">
-                            <DollarSign className="w-3 h-3" />
-                            <span>Budget: ${brief.budget}</span>
-                          </div>
-                          <div className="flex items-center space-x-2 text-xs text-zinc-400">
-                            <Calendar className="w-3 h-3" />
-                            <span>Deadline: {new Date(brief.deadline).toLocaleDateString()}</span>
-                          </div>
-                          {brief.type && (
-                            <div className="px-2 py-0.5 bg-zinc-900 text-zinc-500 rounded text-[10px] font-bold uppercase tracking-wider">
-                              {brief.type.replace('-', ' ')}
+                  <div key={brief.id} className="bg-zinc-950 rounded-2xl border border-zinc-800 hover:border-emerald-500/30 transition-all overflow-hidden">
+                    <div 
+                      className="p-6 cursor-pointer"
+                      onClick={() => setExpandedBrief(expandedBrief === brief.id ? null : brief.id || null)}
+                    >
+                      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                        <div>
+                          <h3 className="text-lg font-bold text-white mb-1">{brief.title}</h3>
+                          <p className="text-sm text-zinc-500 line-clamp-1 mb-3">{brief.description}</p>
+                          <div className="flex flex-wrap gap-4">
+                            <div className="flex items-center space-x-2 text-xs text-zinc-400">
+                              <DollarSign className="w-3 h-3" />
+                              <span>Budget: ${brief.budget}</span>
                             </div>
-                          )}
+                            <div className="flex items-center space-x-2 text-xs text-zinc-400">
+                              <Calendar className="w-3 h-3" />
+                              <span>Deadline: {new Date(brief.deadline).toLocaleDateString()}</span>
+                            </div>
+                            <div className="flex items-center space-x-2 text-xs text-emerald-500 font-bold">
+                              <Users className="w-3 h-3" />
+                              <span>{briefApplications[brief.id!]?.length || 0} Applicants</span>
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex items-center space-x-4">
+                          <div className={`px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider ${
+                            brief.status === 'active' ? 'bg-emerald-500/10 text-emerald-500' :
+                            brief.status === 'completed' ? 'bg-blue-500/10 text-blue-500' :
+                            'bg-zinc-500/10 text-zinc-500'
+                          }`}>
+                            {brief.status}
+                          </div>
                         </div>
                       </div>
-                      <div className={`px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider self-start md:self-center ${
-                        brief.status === 'active' ? 'bg-emerald-500/10 text-emerald-500' :
-                        brief.status === 'completed' ? 'bg-blue-500/10 text-blue-500' :
-                        'bg-zinc-500/10 text-zinc-500'
-                      }`}>
-                        {brief.status}
-                      </div>
                     </div>
+
+                    {/* Applicants List */}
+                    <AnimatePresence>
+                      {expandedBrief === brief.id && (
+                        <motion.div
+                          initial={{ height: 0, opacity: 0 }}
+                          animate={{ height: 'auto', opacity: 1 }}
+                          exit={{ height: 0, opacity: 0 }}
+                          className="border-t border-zinc-800 bg-zinc-900/30"
+                        >
+                          <div className="p-6 space-y-4">
+                            <h4 className="text-xs font-mono uppercase tracking-widest text-zinc-500 mb-4">Applicants</h4>
+                            {(!briefApplications[brief.id!] || briefApplications[brief.id!].length === 0) ? (
+                              <p className="text-sm text-zinc-600 italic">No applications yet.</p>
+                            ) : (
+                              <div className="grid grid-cols-1 gap-3">
+                                {briefApplications[brief.id!].map((app) => (
+                                  <div key={app.id} className="flex items-center justify-between p-4 bg-zinc-950 rounded-xl border border-zinc-800">
+                                    <div className="flex items-center space-x-4">
+                                      <div className="w-10 h-10 bg-zinc-900 rounded-full flex items-center justify-center border border-zinc-800">
+                                        <UserIcon className="w-5 h-5 text-zinc-600" />
+                                      </div>
+                                      <div>
+                                        <div className="font-bold text-white">{app.name}</div>
+                                        <div className="text-xs text-zinc-500">{app.socialHandle} • {app.city}</div>
+                                      </div>
+                                    </div>
+                                    <div className="flex items-center space-x-3">
+                                      <a 
+                                        href={app.portfolioUrl} 
+                                        target="_blank" 
+                                        rel="noopener noreferrer"
+                                        className="p-2 text-zinc-400 hover:text-emerald-500 transition-colors"
+                                        title="View Portfolio"
+                                      >
+                                        <ExternalLink className="w-4 h-4" />
+                                      </a>
+                                      {app.uid && (
+                                        <MessageButton 
+                                          recipientId={app.uid} 
+                                          currentUserId={user.uid}
+                                          briefId={brief.id} 
+                                          className="bg-zinc-900 hover:bg-zinc-800 text-zinc-300 px-3 py-1.5 rounded-lg text-xs font-bold border border-zinc-800"
+                                        />
+                                      )}
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
                   </div>
                 ))}
               </div>

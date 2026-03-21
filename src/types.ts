@@ -73,3 +73,27 @@ export interface Notification {
   createdAt: string;
   link?: string;
 }
+
+export interface Chat {
+  id?: string;
+  participants: string[];
+  lastMessage?: string;
+  lastMessageAt: string;
+  briefId?: string;
+}
+
+export interface Message {
+  id?: string;
+  chatId: string;
+  senderId: string;
+  text: string;
+  createdAt: string;
+  read: boolean;
+}
+
+export interface Block {
+  id?: string;
+  blockerId: string;
+  blockedId: string;
+  createdAt: string;
+}

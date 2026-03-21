@@ -7,7 +7,8 @@ import { signIn, getCreatorApplications, getCreatorPayments, subscribeToUser, ge
 import { CreatorApplication, Payment, User, CampaignBrief } from '../types';
 import { Link } from 'react-router-dom';
 import { CAMPAIGN_TEMPLATES } from '../constants';
-import { Globe, Clock as ClockIcon, Package, CheckCircle } from 'lucide-react';
+import { Globe, Clock as ClockIcon, Package, CheckCircle, MessageSquare } from 'lucide-react';
+import MessageButton from '../components/MessageButton';
 
 export default function CreatorDashboardPage() {
   const [user, setUser] = useState(auth.currentUser);
@@ -349,9 +350,12 @@ export default function CreatorDashboardPage() {
                             >
                               {applyingId === brief.id ? 'Applying...' : hasApplied(brief.id!) ? 'Applied' : 'Apply Now'}
                             </button>
-                            <button className="w-full bg-zinc-900 hover:bg-zinc-800 text-zinc-400 py-4 rounded-2xl font-bold transition-all border border-zinc-800">
-                              Save Brief
-                            </button>
+                            <MessageButton 
+                              recipientId={brief.clientId} 
+                              currentUserId={user.uid}
+                              briefId={brief.id}
+                              className="w-full bg-zinc-900 hover:bg-zinc-800 text-zinc-400 py-4 rounded-2xl font-bold transition-all border border-zinc-800 flex items-center justify-center space-x-2"
+                            />
                           </div>
                         </div>
                       </div>

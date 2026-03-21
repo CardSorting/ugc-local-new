@@ -89,6 +89,42 @@
         "link": { "type": "string", "description": "Optional link to navigate to" }
       },
       "required": ["uid", "title", "message", "type", "read", "createdAt"]
+    },
+    "Chat": {
+      "title": "Chat",
+      "description": "Conversation between two users",
+      "type": "object",
+      "properties": {
+        "participants": { "type": "array", "items": { "type": "string" }, "description": "User IDs of the participants" },
+        "lastMessage": { "type": "string", "description": "The last message sent in the chat" },
+        "lastMessageAt": { "type": "string", "format": "date-time", "description": "When the last message was sent" },
+        "briefId": { "type": "string", "description": "Optional brief ID this chat is linked to" }
+      },
+      "required": ["participants", "lastMessageAt"]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "Individual message in a chat",
+      "type": "object",
+      "properties": {
+        "chatId": { "type": "string", "description": "ID of the chat this message belongs to" },
+        "senderId": { "type": "string", "description": "User ID of the sender" },
+        "text": { "type": "string", "description": "Message text" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "When the message was sent" },
+        "read": { "type": "boolean", "description": "Whether the message has been read" }
+      },
+      "required": ["chatId", "senderId", "text", "createdAt", "read"]
+    },
+    "Block": {
+      "title": "Block",
+      "description": "User block record",
+      "type": "object",
+      "properties": {
+        "blockerId": { "type": "string", "description": "User ID who is blocking" },
+        "blockedId": { "type": "string", "description": "User ID who is being blocked" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "When the block was created" }
+      },
+      "required": ["blockerId", "blockedId", "createdAt"]
     }
   },
   "firestore": {
@@ -115,6 +151,18 @@
     "/notifications/{notificationId}": {
       "schema": "Notification",
       "description": "User notifications"
+    },
+    "/chats/{chatId}": {
+      "schema": "Chat",
+      "description": "Chat conversations"
+    },
+    "/chats/{chatId}/messages/{messageId}": {
+      "schema": "Message",
+      "description": "Messages within a chat"
+    },
+    "/blocks/{blockId}": {
+      "schema": "Block",
+      "description": "User block records"
     }
   }
 }

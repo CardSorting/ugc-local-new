@@ -61,6 +61,8 @@ export default function AdminDashboardPage() {
   const [paymentDesc, setPaymentDesc] = useState('');
   const [isAppModalOpen, setIsAppModalOpen] = useState(false);
   const [selectedApp, setSelectedApp] = useState<CreatorApplication | null>(null);
+  const [appSortField, setAppSortField] = useState<'status' | 'createdAt' | 'name'>('createdAt');
+  const [appSortOrder, setAppSortOrder] = useState<'asc' | 'desc'>('desc');
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (u) => {
@@ -358,9 +360,61 @@ export default function AdminDashboardPage() {
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -20 }}
-              className="grid grid-cols-1 gap-4"
+              className="space-y-6"
             >
-              {applications.filter(a => a.name.toLowerCase().includes(searchQuery.toLowerCase()) || a.city.toLowerCase().includes(searchQuery.toLowerCase())).map((app) => (
+              <div className="flex flex-wrap items-center justify-between gap-4 bg-zinc-900/50 border border-zinc-800 p-4 rounded-2xl">
+                <div className="flex items-center space-x-4">
+                  <span className="text-[10px] font-mono uppercase tracking-widest text-zinc-500">Sort By:</span>
+                  <div className="flex bg-zinc-950 p-1 rounded-xl border border-zinc-800">
+                    {[
+                      { id: 'name', label: 'Name' },
+                      { id: 'status', label: 'Status' },
+                      { id: 'createdAt', label: 'Date' }
+                    ].map((sort) => (
+                      <button
+                        key={sort.id}
+                        onClick={() => {
+                          if (appSortField === sort.id) {
+                            setAppSortOrder(appSortOrder === 'asc' ? 'desc' : 'asc');
+                          } else {
+                            setAppSortField(sort.id as any);
+                            setAppSortOrder('asc');
+                          }
+                        }}
+                        className={`px-4 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                          appSortField === sort.id 
+                            ? 'bg-emerald-600 text-white' 
+                            : 'text-zinc-500 hover:text-white'
+                        }`}
+                      >
+                        {sort.label}
+                        {appSortField === sort.id && (
+                          <span className="ml-2 opacity-50">{appSortOrder === 'asc' ? '↑' : '↓'}</span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="text-[10px] font-mono uppercase tracking-widest text-zinc-500">
+                  Total Applications: {applications.length}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4">
+                {applications
+                  .filter(a => a.name.toLowerCase().includes(searchQuery.toLowerCase()) || a.city.toLowerCase().includes(searchQuery.toLowerCase()))
+                  .sort((a, b) => {
+                    let comparison = 0;
+                    if (appSortField === 'name') {
+                      comparison = a.name.localeCompare(b.name);
+                    } else if (appSortField === 'status') {
+                      comparison = a.status.localeCompare(b.status);
+                    } else if (appSortField === 'createdAt') {
+                      comparison = new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+                    }
+                    return appSortOrder === 'asc' ? comparison : -comparison;
+                  })
+                  .map((app) => (
                 <div key={app.id} className="bg-zinc-900 border border-zinc-800 p-8 rounded-[32px] hover:border-emerald-500/30 transition-all">
                   <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-8">
                     <div className="flex-grow">
@@ -434,8 +488,9 @@ export default function AdminDashboardPage() {
                   </div>
                 </div>
               ))}
-            </motion.div>
-          )}
+            </div>
+          </motion.div>
+        )}
 
           {activeTab === 'briefs' && (
             <motion.div
