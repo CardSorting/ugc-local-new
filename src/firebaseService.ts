@@ -1,0 +1,445 @@
+import { auth, db, googleProvider, signInWithPopup, signOut, onAuthStateChanged, doc, getDoc, setDoc, collection, addDoc, query, orderBy, onSnapshot, where, getDocFromServer, Timestamp, getDocs } from './firebase';
+import { User, Lead, CreatorApplication, Payment, CampaignBrief, Notification } from './types';
+
+export enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+export interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId?: string;
+    email?: string | null;
+    emailVerified?: boolean;
+    isAnonymous?: boolean;
+    tenantId?: string | null;
+    providerInfo: {
+      providerId: string;
+      displayName: string | null;
+      email: string | null;
+      photoUrl: string | null;
+    }[];
+  }
+}
+
+function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null) {
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth.currentUser?.uid,
+      email: auth.currentUser?.email,
+      emailVerified: auth.currentUser?.emailVerified,
+      isAnonymous: auth.currentUser?.isAnonymous,
+      tenantId: auth.currentUser?.tenantId,
+      providerInfo: auth.currentUser?.providerData.map(provider => ({
+        providerId: provider.providerId,
+        displayName: provider.displayName,
+        email: provider.email,
+        photoUrl: provider.photoURL
+      })) || []
+    },
+    operationType,
+    path
+  }
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
+
+export async function testConnection() {
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+  } catch (error) {
+    if(error instanceof Error && error.message.includes('the client is offline')) {
+      console.error("Please check your Firebase configuration. ");
+    }
+  }
+}
+
+export const signIn = async () => {
+  try {
+    const result = await signInWithPopup(auth, googleProvider);
+    const user = result.user;
+    
+    // Check if user exists in Firestore
+    const path = `users/${user.uid}`;
+    try {
+      const userDoc = await getDoc(doc(db, 'users', user.uid));
+      if (!userDoc.exists()) {
+        const newUser: User = {
+          uid: user.uid,
+          email: user.email || '',
+          displayName: user.displayName || '',
+          photoURL: user.photoURL || '',
+          role: 'client'
+        };
+        await setDoc(doc(db, 'users', user.uid), newUser);
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    }
+    return user;
+  } catch (error) {
+    console.error('Sign in error:', error);
+    throw error;
+  }
+};
+
+export const logout = async () => {
+  try {
+    await signOut(auth);
+  } catch (error) {
+    console.error('Logout error:', error);
+    throw error;
+  }
+};
+
+export const submitLead = async (leadData: Omit<Lead, 'id' | 'createdAt' | 'status'>) => {
+  const path = 'leads';
+  try {
+    const lead: Omit<Lead, 'id'> = {
+      ...leadData,
+      createdAt: new Date().toISOString(),
+      status: 'new'
+    };
+    const docRef = await addDoc(collection(db, path), lead);
+
+    // Notify admins
+    await notifyAdmins(
+      'New Lead Received',
+      `${leadData.businessName} has submitted a new lead.`,
+      '/admin-dashboard'
+    );
+
+    return docRef.id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+};
+
+export const submitCreatorApplication = async (appData: Omit<CreatorApplication, 'id' | 'createdAt' | 'status'>) => {
+  const path = 'creatorApplications';
+  try {
+    const application: Omit<CreatorApplication, 'id'> = {
+      ...appData,
+      uid: auth.currentUser?.uid,
+      createdAt: new Date().toISOString(),
+      status: 'pending'
+    };
+    const docRef = await addDoc(collection(db, path), application);
+
+    // Notify admins
+    await notifyAdmins(
+      'New Creator Application',
+      `${appData.name} has applied to be a creator.`,
+      '/admin-dashboard'
+    );
+
+    return docRef.id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+};
+
+export const getCreatorApplications = (uid: string, callback: (apps: CreatorApplication[]) => void) => {
+  const path = 'creatorApplications';
+  const q = query(collection(db, path), where('uid', '==', uid));
+  return onSnapshot(q, (snapshot) => {
+    const apps = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as CreatorApplication));
+    callback(apps);
+  }, (error) => handleFirestoreError(error, OperationType.LIST, path));
+};
+
+export const getCreatorPayments = (uid: string, callback: (payments: Payment[]) => void) => {
+  const path = 'payments';
+  const q = query(collection(db, path), where('uid', '==', uid));
+  return onSnapshot(q, (snapshot) => {
+    const payments = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Payment));
+    callback(payments);
+  }, (error) => handleFirestoreError(error, OperationType.LIST, path));
+};
+
+export const createCampaignBrief = async (briefData: Omit<CampaignBrief, 'id' | 'createdAt' | 'status'>) => {
+  const path = 'campaignBriefs';
+  try {
+    const brief: Omit<CampaignBrief, 'id'> = {
+      ...briefData,
+      createdAt: new Date().toISOString(),
+      status: 'active'
+    };
+    const docRef = await addDoc(collection(db, path), brief);
+    return docRef.id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+};
+
+export const getCampaignBriefs = (callback: (briefs: CampaignBrief[]) => void) => {
+  const path = 'campaignBriefs';
+  const q = query(collection(db, path), where('status', '==', 'active'), orderBy('createdAt', 'desc'));
+  return onSnapshot(q, (snapshot) => {
+    const briefs = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as CampaignBrief));
+    callback(briefs);
+  }, (error) => handleFirestoreError(error, OperationType.LIST, path));
+};
+
+export const getClientCampaignBriefs = (clientId: string, callback: (briefs: CampaignBrief[]) => void) => {
+  const path = 'campaignBriefs';
+  const q = query(collection(db, path), where('clientId', '==', clientId), orderBy('createdAt', 'desc'));
+  return onSnapshot(q, (snapshot) => {
+    const briefs = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as CampaignBrief));
+    callback(briefs);
+  }, (error) => handleFirestoreError(error, OperationType.LIST, path));
+};
+
+// Admin Functions
+export const getAllUsers = (callback: (users: User[]) => void) => {
+  const path = 'users';
+  const q = query(collection(db, path));
+  return onSnapshot(q, (snapshot) => {
+    const users = snapshot.docs.map(doc => ({ ...doc.data() } as User));
+    callback(users);
+  }, (error) => handleFirestoreError(error, OperationType.LIST, path));
+};
+
+export const updateUserRole = async (uid: string, role: 'client' | 'creator' | 'admin') => {
+  const path = `users/${uid}`;
+  try {
+    const userRef = doc(db, 'users', uid);
+    const userDoc = await getDoc(userRef);
+    if (userDoc.exists()) {
+      await setDoc(userRef, { ...userDoc.data(), role }, { merge: true });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+};
+
+export const getAllLeads = (callback: (leads: Lead[]) => void) => {
+  const path = 'leads';
+  const q = query(collection(db, path), orderBy('createdAt', 'desc'));
+  return onSnapshot(q, (snapshot) => {
+    const leads = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Lead));
+    callback(leads);
+  }, (error) => handleFirestoreError(error, OperationType.LIST, path));
+};
+
+export const updateLeadStatus = async (leadId: string, status: Lead['status']) => {
+  const path = `leads/${leadId}`;
+  try {
+    const leadRef = doc(db, 'leads', leadId);
+    await setDoc(leadRef, { status }, { merge: true });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+};
+
+export const getAllCreatorApplications = (callback: (apps: CreatorApplication[]) => void) => {
+  const path = 'creatorApplications';
+  const q = query(collection(db, path), orderBy('createdAt', 'desc'));
+  return onSnapshot(q, (snapshot) => {
+    const apps = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as CreatorApplication));
+    callback(apps);
+  }, (error) => handleFirestoreError(error, OperationType.LIST, path));
+};
+
+export const updateApplicationStatus = async (appId: string, status: CreatorApplication['status']) => {
+  const path = `creatorApplications/${appId}`;
+  try {
+    const appRef = doc(db, 'creatorApplications', appId);
+    const appDoc = await getDoc(appRef);
+    await setDoc(appRef, { status }, { merge: true });
+
+    if (appDoc.exists()) {
+      const appData = appDoc.data() as CreatorApplication;
+      if (appData.uid) {
+        await createNotification({
+          uid: appData.uid,
+          title: 'Application Update',
+          message: `Your application status has been updated to: ${status}`,
+          type: status === 'accepted' ? 'success' : status === 'rejected' ? 'error' : 'info',
+          read: false,
+          createdAt: new Date().toISOString(),
+          link: '/creator-dashboard'
+        });
+      }
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+};
+
+export const applyToBrief = async (briefId: string, userData: User) => {
+  const path = 'creatorApplications';
+  try {
+    const application: Omit<CreatorApplication, 'id'> = {
+      uid: auth.currentUser?.uid,
+      briefId,
+      name: userData.displayName || 'Anonymous',
+      email: userData.email,
+      phone: 'N/A', // Placeholder as it's required by schema but not in User object
+      portfolioUrl: 'https://placeholder.com', // Placeholder
+      socialHandle: '@anonymous', // Placeholder
+      experience: 'Applied via dashboard brief.',
+      city: 'Remote', // Placeholder
+      createdAt: new Date().toISOString(),
+      status: 'pending'
+    };
+    const docRef = await addDoc(collection(db, path), application);
+
+    // Notify client
+    const briefRef = doc(db, 'campaignBriefs', briefId);
+    const briefDoc = await getDoc(briefRef);
+    if (briefDoc.exists()) {
+      const briefData = briefDoc.data() as CampaignBrief;
+      await createNotification({
+        uid: briefData.clientId,
+        title: 'New Application',
+        message: `${userData.displayName} has applied to your brief: ${briefData.title}`,
+        type: 'info',
+        read: false,
+        createdAt: new Date().toISOString(),
+        link: '/dashboard'
+      });
+    }
+
+    return docRef.id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+};
+
+export const createPayment = async (paymentData: Omit<Payment, 'id' | 'createdAt'>) => {
+  const path = 'payments';
+  try {
+    const payment: Omit<Payment, 'id'> = {
+      ...paymentData,
+      createdAt: new Date().toISOString()
+    };
+    const docRef = await addDoc(collection(db, path), payment);
+
+    // Notify creator
+    await createNotification({
+      uid: paymentData.uid,
+      title: 'Payment Received',
+      message: `You have received a payment of ${paymentData.amount} ${paymentData.currency}`,
+      type: 'success',
+      read: false,
+      createdAt: new Date().toISOString(),
+      link: '/creator-dashboard'
+    });
+
+    return docRef.id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+};
+
+export const getAllCampaignBriefs = (callback: (briefs: CampaignBrief[]) => void) => {
+  const path = 'campaignBriefs';
+  const q = query(collection(db, path), orderBy('createdAt', 'desc'));
+  return onSnapshot(q, (snapshot) => {
+    const briefs = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as CampaignBrief));
+    callback(briefs);
+  }, (error) => handleFirestoreError(error, OperationType.LIST, path));
+};
+
+export const updateCampaignBriefStatus = async (briefId: string, status: CampaignBrief['status']) => {
+  const path = `campaignBriefs/${briefId}`;
+  try {
+    const briefRef = doc(db, 'campaignBriefs', briefId);
+    await setDoc(briefRef, { status }, { merge: true });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+};
+
+export const subscribeToUser = (uid: string, callback: (user: User | null) => void) => {
+  const path = `users/${uid}`;
+  return onSnapshot(doc(db, 'users', uid), (doc) => {
+    if (doc.exists()) {
+      callback(doc.data() as User);
+    } else {
+      callback(null);
+    }
+  }, (error) => handleFirestoreError(error, OperationType.GET, path));
+};
+
+// Notification Functions
+export const createNotification = async (notificationData: Omit<Notification, 'id'>) => {
+  const path = 'notifications';
+  try {
+    const notification = {
+      ...notificationData,
+      createdAt: Timestamp.now()
+    };
+    const docRef = await addDoc(collection(db, path), notification);
+    return docRef.id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+};
+
+export const getNotifications = (uid: string, callback: (notifications: Notification[]) => void) => {
+  const path = 'notifications';
+  const q = query(
+    collection(db, path), 
+    where('uid', '==', uid), 
+    orderBy('createdAt', 'desc')
+  );
+  return onSnapshot(q, (snapshot) => {
+    const notifications = snapshot.docs.map(doc => {
+      const data = doc.data();
+      return { 
+        id: doc.id, 
+        ...data,
+        createdAt: data.createdAt?.toDate?.()?.toISOString() || data.createdAt 
+      } as Notification;
+    });
+    callback(notifications);
+  }, (error) => handleFirestoreError(error, OperationType.LIST, path));
+};
+
+export const markNotificationAsRead = async (notificationId: string) => {
+  const path = `notifications/${notificationId}`;
+  try {
+    const notificationRef = doc(db, 'notifications', notificationId);
+    await setDoc(notificationRef, { read: true }, { merge: true });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+};
+
+export const notifyAdmins = async (title: string, message: string, link?: string) => {
+  const path = 'users';
+  try {
+    const q = query(collection(db, 'users'), where('role', '==', 'admin'));
+    const snapshot = await getDocs(q);
+    const adminIds = snapshot.docs.map(doc => doc.id);
+    
+    // Also include the default admin if not in the list
+    const defaultAdminEmail = "willcruzdesigner@gmail.com";
+    // We don't have the UID for the email directly without searching, 
+    // but the query should catch them if they've logged in.
+
+    const notificationPromises = adminIds.map(uid => createNotification({
+      uid,
+      title,
+      message,
+      type: 'info',
+      read: false,
+      createdAt: new Date().toISOString(),
+      link
+    }));
+
+    await Promise.all(notificationPromises);
+  } catch (error) {
+    console.error('Error notifying admins:', error);
+  }
+};

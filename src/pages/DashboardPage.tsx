@@ -1,0 +1,433 @@
+import { useState, useEffect } from 'react';
+import { auth, db } from '../firebase';
+import { onAuthStateChanged } from 'firebase/auth';
+import { motion, AnimatePresence } from 'motion/react';
+import { LayoutDashboard, Video, BarChart3, Settings, LogIn, AlertCircle, Plus, X, Calendar, DollarSign, FileText } from 'lucide-react';
+import { signIn, subscribeToUser, createCampaignBrief, getClientCampaignBriefs } from '../firebaseService';
+import { User, CampaignBrief } from '../types';
+import { Link } from 'react-router-dom';
+import { CAMPAIGN_TEMPLATES, CampaignTemplate } from '../constants';
+import { GoogleGenAI } from "@google/genai";
+import { Sparkles, CheckCircle, Clock as ClockIcon, Globe as GlobeIcon, Package } from 'lucide-react';
+
+export default function DashboardPage() {
+  const [user, setUser] = useState(auth.currentUser);
+  const [userData, setUserData] = useState<User | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [briefs, setBriefs] = useState<CampaignBrief[]>([]);
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isOptimizing, setIsOptimizing] = useState(false);
+
+  // Form State
+  const [formData, setFormData] = useState({
+    title: '',
+    description: '',
+    requirements: '',
+    budget: '',
+    deadline: '',
+    type: CAMPAIGN_TEMPLATES[0].id
+  });
+
+  const handleTemplateSelect = (template: CampaignTemplate) => {
+    setFormData({
+      ...formData,
+      title: template.name,
+      description: template.description,
+      requirements: template.requirements,
+      budget: template.defaultBudget.toString(),
+      type: template.id
+    });
+  };
+
+  const optimizeBrief = async () => {
+    if (!formData.title || !formData.description) return;
+    
+    setIsOptimizing(true);
+    try {
+      const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+      const template = CAMPAIGN_TEMPLATES.find(t => t.id === formData.type);
+      
+      const prompt = `
+        As a marketing expert, optimize this campaign brief for a local business.
+        Template Type: ${template?.name}
+        Current Title: ${formData.title}
+        Current Description: ${formData.description}
+        Current Requirements: ${formData.requirements}
+        
+        Please provide a more professional and compelling version of the description and requirements.
+        Return the result in JSON format with "description" and "requirements" fields.
+        Keep it concise but impactful for local creators.
+      `;
+
+      const response = await ai.models.generateContent({
+        model: "gemini-3-flash-preview",
+        contents: prompt,
+        config: {
+          responseMimeType: "application/json"
+        }
+      });
+
+      const result = JSON.parse(response.text || '{}');
+      if (result.description && result.requirements) {
+        setFormData({
+          ...formData,
+          description: result.description,
+          requirements: result.requirements
+        });
+      }
+    } catch (error) {
+      console.error('Optimization failed:', error);
+    } finally {
+      setIsOptimizing(false);
+    }
+  };
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (u) => {
+      setUser(u);
+      if (!u) setLoading(false);
+    });
+    return () => unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    if (user) {
+      const unsubscribe = subscribeToUser(user.uid, (data) => {
+        setUserData(data);
+        setLoading(false);
+      });
+      
+      const unsubBriefs = getClientCampaignBriefs(user.uid, setBriefs);
+      
+      return () => {
+        unsubscribe();
+        unsubBriefs();
+      };
+    }
+  }, [user]);
+
+  const handleCreateBrief = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) return;
+
+    setIsSubmitting(true);
+    try {
+      await createCampaignBrief({
+        clientId: user.uid,
+        title: formData.title,
+        description: formData.description,
+        requirements: formData.requirements,
+        budget: Number(formData.budget),
+        deadline: new Date(formData.deadline).toISOString(),
+        type: formData.type
+      });
+      setIsModalOpen(false);
+      setFormData({ title: '', description: '', requirements: '', budget: '', deadline: '', type: CAMPAIGN_TEMPLATES[0].id });
+    } catch (error) {
+      console.error('Failed to create brief:', error);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-zinc-950 flex items-center justify-center">
+        <div className="w-8 h-8 border-4 border-emerald-500/20 border-t-emerald-500 rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="min-h-screen bg-zinc-950 pt-32 px-4">
+        <div className="max-w-md mx-auto text-center">
+          <div className="w-20 h-20 bg-emerald-500/10 rounded-3xl flex items-center justify-center mx-auto mb-8">
+            <LayoutDashboard className="w-10 h-10 text-emerald-500" />
+          </div>
+          <h1 className="font-display text-4xl uppercase tracking-tighter mb-4">Client Dashboard</h1>
+          <p className="text-zinc-400 mb-8">Please log in to view your active campaigns and performance data.</p>
+          <button 
+            onClick={signIn}
+            className="w-full flex items-center justify-center space-x-3 bg-emerald-600 hover:bg-emerald-500 text-white py-4 rounded-2xl font-bold transition-all"
+          >
+            <LogIn className="w-5 h-5" />
+            <span>Login with Google</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (userData?.role === 'creator') {
+    return (
+      <div className="min-h-screen bg-zinc-950 pt-32 px-4">
+        <div className="max-w-md mx-auto text-center">
+          <div className="w-20 h-20 bg-amber-500/10 rounded-3xl flex items-center justify-center mx-auto mb-8">
+            <AlertCircle className="w-10 h-10 text-amber-500" />
+          </div>
+          <h1 className="font-display text-4xl uppercase tracking-tighter mb-4">Wrong Dashboard</h1>
+          <p className="text-zinc-400 mb-8">You are currently logged in as a Creator. Please use the Creator Hub to manage your profile.</p>
+          <Link 
+            to="/creator-dashboard"
+            className="w-full flex items-center justify-center space-x-3 bg-emerald-600 hover:bg-emerald-500 text-white py-4 rounded-2xl font-bold transition-all"
+          >
+            <span>Go to Creator Hub</span>
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="pt-24 min-h-screen bg-zinc-950">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
+        <div className="flex flex-col md:flex-row md:items-center justify-between mb-12 gap-6">
+          <div>
+            <h1 className="font-display text-5xl uppercase tracking-tighter mb-2">Welcome, {user.displayName?.split(' ')[0]}</h1>
+            <p className="text-zinc-500">Here's what's happening with your local campaigns.</p>
+          </div>
+          <div className="flex space-x-4">
+            <button 
+              onClick={() => setIsModalOpen(true)}
+              className="flex items-center space-x-2 bg-emerald-600 hover:bg-emerald-500 text-white px-6 py-3 rounded-xl font-semibold transition-all shadow-lg shadow-emerald-900/20"
+            >
+              <Plus className="w-5 h-5" />
+              <span>New Campaign Brief</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-12">
+          {[
+            { label: 'Active Campaigns', value: briefs.filter(b => b.status === 'active').length.toString(), icon: <Video className="w-5 h-5" /> },
+            { label: 'Total Views', value: '12.4K', icon: <BarChart3 className="w-5 h-5" /> },
+            { label: 'Avg. Engagement', value: '4.8%', icon: <Settings className="w-5 h-5" /> }
+          ].map((stat, i) => (
+            <div key={i} className="bg-zinc-900 border border-zinc-800 p-8 rounded-[32px]">
+              <div className="flex items-center justify-between mb-4">
+                <div className="w-10 h-10 bg-emerald-500/10 rounded-xl flex items-center justify-center text-emerald-500">
+                  {stat.icon}
+                </div>
+              </div>
+              <div className="text-4xl font-display text-white mb-1">{stat.value}</div>
+              <div className="text-sm font-mono text-zinc-500 uppercase tracking-wider">{stat.label}</div>
+            </div>
+          ))}
+        </div>
+
+        <div className="bg-zinc-900 border border-zinc-800 rounded-[32px] overflow-hidden">
+          <div className="p-8 border-b border-zinc-800 flex items-center justify-between">
+            <h2 className="text-xl font-bold">Your Campaign Briefs</h2>
+            <button className="text-emerald-500 text-sm font-semibold hover:text-emerald-400">View All</button>
+          </div>
+          <div className="p-8">
+            {briefs.length === 0 ? (
+              <div className="text-center py-12">
+                <FileText className="w-12 h-12 text-zinc-800 mx-auto mb-4" />
+                <p className="text-zinc-500">No content available yet. Start your first campaign!</p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-4">
+                {briefs.map((brief) => (
+                  <div key={brief.id} className="p-6 bg-zinc-950 rounded-2xl border border-zinc-800 hover:border-emerald-500/30 transition-all">
+                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                      <div>
+                        <h3 className="text-lg font-bold text-white mb-1">{brief.title}</h3>
+                        <p className="text-sm text-zinc-500 line-clamp-1 mb-3">{brief.description}</p>
+                        <div className="flex flex-wrap gap-4">
+                          <div className="flex items-center space-x-2 text-xs text-zinc-400">
+                            <DollarSign className="w-3 h-3" />
+                            <span>Budget: ${brief.budget}</span>
+                          </div>
+                          <div className="flex items-center space-x-2 text-xs text-zinc-400">
+                            <Calendar className="w-3 h-3" />
+                            <span>Deadline: {new Date(brief.deadline).toLocaleDateString()}</span>
+                          </div>
+                          {brief.type && (
+                            <div className="px-2 py-0.5 bg-zinc-900 text-zinc-500 rounded text-[10px] font-bold uppercase tracking-wider">
+                              {brief.type.replace('-', ' ')}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                      <div className={`px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider self-start md:self-center ${
+                        brief.status === 'active' ? 'bg-emerald-500/10 text-emerald-500' :
+                        brief.status === 'completed' ? 'bg-blue-500/10 text-blue-500' :
+                        'bg-zinc-500/10 text-zinc-500'
+                      }`}>
+                        {brief.status}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Create Brief Modal */}
+      <AnimatePresence>
+        {isModalOpen && (
+          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setIsModalOpen(false)}
+              className="absolute inset-0 bg-zinc-950/90 backdrop-blur-sm"
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 20 }}
+              className="relative w-full max-w-2xl bg-zinc-900 border border-zinc-800 rounded-[32px] overflow-hidden shadow-2xl"
+            >
+              <div className="p-8 border-b border-zinc-800 flex items-center justify-between bg-zinc-900/50">
+                <h2 className="text-2xl font-bold">New Campaign Brief</h2>
+                <button onClick={() => setIsModalOpen(false)} className="p-2 hover:bg-zinc-800 rounded-xl transition-colors">
+                  <X className="w-6 h-6" />
+                </button>
+              </div>
+              <div className="p-8 pb-0">
+                <label className="text-xs font-mono uppercase tracking-widest text-zinc-500 mb-4 block">Select a Template</label>
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3">
+                  {CAMPAIGN_TEMPLATES.map((template) => (
+                    <button
+                      key={template.id}
+                      type="button"
+                      onClick={() => handleTemplateSelect(template)}
+                      className={`p-3 rounded-xl border transition-all text-center group flex flex-col items-center justify-center space-y-2 ${
+                        formData.type === template.id 
+                          ? 'bg-emerald-600/10 border-emerald-500 text-emerald-500' 
+                          : 'bg-zinc-950 border-zinc-800 text-zinc-500 hover:border-zinc-700'
+                      }`}
+                    >
+                      <div className="text-[10px] font-bold leading-tight uppercase tracking-tighter">{template.name.split(' ')[0]}</div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Template Details Summary */}
+              {CAMPAIGN_TEMPLATES.find(t => t.id === formData.type) && (
+                <div className="px-8 pt-6">
+                  <div className="bg-zinc-950/50 border border-zinc-800 rounded-2xl p-4 grid grid-cols-2 sm:grid-cols-4 gap-4">
+                    <div className="flex items-center space-x-2">
+                      <GlobeIcon className="w-4 h-4 text-emerald-500" />
+                      <div className="text-[10px] uppercase tracking-widest text-zinc-500">
+                        <div className="font-bold text-zinc-400">{CAMPAIGN_TEMPLATES.find(t => t.id === formData.type)?.platform}</div>
+                        Platform
+                      </div>
+                    </div>
+                    <div className="flex items-center space-x-2">
+                      <ClockIcon className="w-4 h-4 text-emerald-500" />
+                      <div className="text-[10px] uppercase tracking-widest text-zinc-500">
+                        <div className="font-bold text-zinc-400">{CAMPAIGN_TEMPLATES.find(t => t.id === formData.type)?.estimatedTurnaround}</div>
+                        Turnaround
+                      </div>
+                    </div>
+                    <div className="flex items-center space-x-2">
+                      <Package className="w-4 h-4 text-emerald-500" />
+                      <div className="text-[10px] uppercase tracking-widest text-zinc-500">
+                        <div className="font-bold text-zinc-400">{CAMPAIGN_TEMPLATES.find(t => t.id === formData.type)?.deliverables.length} Items</div>
+                        Deliverables
+                      </div>
+                    </div>
+                    <div className="flex items-center space-x-2">
+                      <CheckCircle className="w-4 h-4 text-emerald-500" />
+                      <div className="text-[10px] uppercase tracking-widest text-zinc-500">
+                        <div className="font-bold text-zinc-400">{CAMPAIGN_TEMPLATES.find(t => t.id === formData.type)?.category}</div>
+                        Goal
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <form onSubmit={handleCreateBrief} className="p-8 space-y-6 max-h-[50vh] overflow-y-auto custom-scrollbar">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-mono uppercase tracking-widest text-zinc-500">Campaign Details</label>
+                  <button
+                    type="button"
+                    onClick={optimizeBrief}
+                    disabled={isOptimizing || !formData.description}
+                    className="flex items-center space-x-2 text-[10px] font-bold uppercase tracking-widest text-emerald-500 hover:text-emerald-400 transition-colors disabled:opacity-50"
+                  >
+                    <Sparkles className={`w-3 h-3 ${isOptimizing ? 'animate-pulse' : ''}`} />
+                    <span>{isOptimizing ? 'Optimizing...' : 'AI Optimize Brief'}</span>
+                  </button>
+                </div>
+                <div className="space-y-2">
+                  <label className="text-xs font-mono uppercase tracking-widest text-zinc-500">Campaign Title</label>
+                  <input
+                    required
+                    type="text"
+                    value={formData.title}
+                    onChange={(e) => setFormData({ ...formData, title: e.target.value })}
+                    className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-white focus:border-emerald-500 outline-none transition-all"
+                    placeholder="e.g. Summer Collection Showcase"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <label className="text-xs font-mono uppercase tracking-widest text-zinc-500">Description</label>
+                  <textarea
+                    required
+                    rows={3}
+                    value={formData.description}
+                    onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+                    className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-white focus:border-emerald-500 outline-none transition-all resize-none"
+                    placeholder="Describe your campaign goals..."
+                  />
+                </div>
+                <div className="space-y-2">
+                  <label className="text-xs font-mono uppercase tracking-widest text-zinc-500">Requirements</label>
+                  <textarea
+                    required
+                    rows={3}
+                    value={formData.requirements}
+                    onChange={(e) => setFormData({ ...formData, requirements: e.target.value })}
+                    className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-white focus:border-emerald-500 outline-none transition-all resize-none"
+                    placeholder="List specific requirements (e.g. 15s video, vertical format)..."
+                  />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+                  <div className="space-y-2">
+                    <label className="text-xs font-mono uppercase tracking-widest text-zinc-500">Budget ($)</label>
+                    <input
+                      required
+                      type="number"
+                      value={formData.budget}
+                      onChange={(e) => setFormData({ ...formData, budget: e.target.value })}
+                      className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-white focus:border-emerald-500 outline-none transition-all"
+                      placeholder="500"
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <label className="text-xs font-mono uppercase tracking-widest text-zinc-500">Deadline</label>
+                    <input
+                      required
+                      type="date"
+                      value={formData.deadline}
+                      onChange={(e) => setFormData({ ...formData, deadline: e.target.value })}
+                      className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-white focus:border-emerald-500 outline-none transition-all"
+                    />
+                  </div>
+                </div>
+                <button
+                  disabled={isSubmitting}
+                  type="submit"
+                  className="w-full bg-emerald-600 hover:bg-emerald-500 disabled:bg-zinc-800 text-white py-4 rounded-2xl font-bold transition-all shadow-lg shadow-emerald-900/20"
+                >
+                  {isSubmitting ? 'Creating...' : 'Post Campaign Brief'}
+                </button>
+              </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
