@@ -14,6 +14,8 @@ import CreatorDashboardPage from './pages/CreatorDashboardPage';
 import AdminDashboardPage from './pages/AdminDashboardPage';
 import ApplyPage from './pages/ApplyPage';
 import MessagesPage from './pages/MessagesPage';
+import CreatorMarketplace from './pages/CreatorMarketplace';
+import DashboardRedirect from './components/DashboardRedirect';
 import { testConnection } from './firebaseService';
 
 export default function App() {
@@ -34,6 +36,8 @@ export default function App() {
             <Route path="/dashboard" element={<DashboardPage />} />
             <Route path="/creator-dashboard" element={<CreatorDashboardPage />} />
             <Route path="/admin" element={<AdminDashboardPage />} />
+            <Route path="/marketplace" element={<CreatorMarketplace />} />
+            <Route path="/dashboard-redirect" element={<DashboardRedirect />} />
           </Routes>
         </main>
         <Footer />

@@ -4,6 +4,36 @@ export interface User {
   displayName: string;
   photoURL: string;
   role: 'client' | 'creator' | 'admin';
+  category?: string;
+  popularity?: number;
+  city?: string;
+  bio?: string;
+  rating?: number;
+  phone?: string;
+  portfolioUrl?: string;
+  socialHandle?: string;
+}
+
+export interface AdTemplate {
+  id: string;
+  name: string;
+  description: string;
+  price: number;
+  platform: 'Instagram' | 'TikTok' | 'YouTube' | 'Facebook' | 'Other';
+  type: 'Video' | 'Post' | 'Story' | 'Reel';
+}
+
+export interface Booking {
+  id?: string;
+  clientId: string;
+  creatorId: string;
+  templateId: string;
+  scheduledDate: any;
+  status: 'pending' | 'confirmed' | 'completed' | 'cancelled';
+  paymentStatus: 'unpaid' | 'paid';
+  amount: number;
+  createdAt: any;
+  notes?: string;
 }
 
 export interface Lead {
@@ -12,7 +42,7 @@ export interface Lead {
   email: string;
   businessName: string;
   message?: string;
-  createdAt: string;
+  createdAt: any;
   status: 'new' | 'contacted' | 'closed';
 }
 
@@ -27,7 +57,7 @@ export interface CreatorApplication {
   socialHandle: string;
   experience: string;
   city: string;
-  createdAt: string;
+  createdAt: any;
   status: 'pending' | 'reviewed' | 'accepted' | 'rejected';
 }
 
@@ -38,7 +68,7 @@ export interface Payment {
   currency: string;
   status: 'pending' | 'completed' | 'failed';
   description: string;
-  createdAt: string;
+  createdAt: any;
 }
 
 export interface CampaignBrief {
@@ -49,9 +79,10 @@ export interface CampaignBrief {
   requirements: string;
   budget: number;
   status: 'active' | 'completed' | 'draft';
-  createdAt: string;
+  createdAt: any;
   deadline: string;
   type: string;
+  platform?: 'TikTok' | 'Instagram' | 'YouTube' | 'Blog' | 'Facebook' | 'Other';
 }
 
 export interface UGCExample {
@@ -70,7 +101,7 @@ export interface Notification {
   message: string;
   type: 'info' | 'success' | 'warning' | 'error';
   read: boolean;
-  createdAt: string;
+  createdAt: any;
   link?: string;
 }
 
@@ -78,7 +109,7 @@ export interface Chat {
   id?: string;
   participants: string[];
   lastMessage?: string;
-  lastMessageAt: string;
+  lastMessageAt: any;
   briefId?: string;
 }
 
@@ -87,7 +118,7 @@ export interface Message {
   chatId: string;
   senderId: string;
   text: string;
-  createdAt: string;
+  createdAt: any;
   read: boolean;
 }
 
@@ -95,5 +126,5 @@ export interface Block {
   id?: string;
   blockerId: string;
   blockedId: string;
-  createdAt: string;
+  createdAt: any;
 }

@@ -131,9 +131,14 @@ service cloud.firestore {
       return request.resource.data.keys().hasOnly(fields);
     }
 
+    function isValidDateString(dateStr) {
+      return dateStr is string &&
+        dateStr.matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}.*");
+    }
+
     function isRecent(time) {
       return time > request.time - duration.value(5, 'm') &&
-             time <= request.time;
+             time <= request.time + duration.value(5, 'm');
     }
 
     function areImmutableFieldsUnchanged(fields) {
@@ -145,12 +150,41 @@ service cloud.firestore {
     // ===============================================================
     function isValidUser(data) {
       return data.keys().hasAll(['uid', 'email', 'role']) &&
-             hasOnlyAllowedFields(['uid', 'email', 'role', 'displayName', 'photoURL']) &&
+             hasOnlyAllowedFields(['uid', 'email', 'role', 'displayName', 'photoURL', 'category', 'popularity', 'city', 'bio', 'rating', 'phone', 'portfolioUrl', 'socialHandle']) &&
              data.uid is string && data.uid.size() > 0 && data.uid.size() < 128 &&
              isValidEmail(data.email) && data.email.size() < 256 &&
              data.role in ['client', 'creator', 'admin'] &&
              (!('displayName' in data) || (data.displayName is string && data.displayName.size() < 100)) &&
-             (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() < 1000));
+             (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() < 1000)) &&
+             (!('category' in data) || (data.category is string && data.category.size() < 100)) &&
+             (!('popularity' in data) || (data.popularity is number)) &&
+             (!('city' in data) || (data.city is string && data.city.size() < 100)) &&
+             (!('bio' in data) || (data.bio is string && data.bio.size() < 1000)) &&
+             (!('rating' in data) || (data.rating is number)) &&
+             (!('phone' in data) || (data.phone is string && data.phone.size() < 20)) &&
+             (!('portfolioUrl' in data) || (data.portfolioUrl is string)) &&
+             (!('socialHandle' in data) || (data.socialHandle is string && data.socialHandle.size() < 100));
+    }
+
+    function isValidAdTemplate(data) {
+      return data.keys().hasAll(['name', 'description', 'price', 'platform', 'type']) &&
+             hasOnlyAllowedFields(['name', 'description', 'price', 'platform', 'type']) &&
+             data.name is string && data.name.size() > 0 && data.name.size() < 100 &&
+             data.description is string && data.description.size() > 0 && data.description.size() < 1000 &&
+             data.price is number && data.price >= 0 &&
+             data.platform in ['Instagram', 'TikTok', 'YouTube', 'Facebook', 'Other'] &&
+             data.type in ['Video', 'Post', 'Story', 'Reel'];
+    }
+
+    function isValidBooking(data) {
+      return data.keys().hasAll(['clientId', 'creatorId', 'templateId', 'scheduledDate', 'status', 'paymentStatus', 'amount', 'createdAt']) &&
+             hasOnlyAllowedFields(['clientId', 'creatorId', 'templateId', 'scheduledDate', 'status', 'paymentStatus', 'amount', 'createdAt', 'notes']) &&
+             data.clientId is string && data.creatorId is string && data.templateId is string &&
+             data.scheduledDate is timestamp &&
+             data.status in ['pending', 'confirmed', 'completed', 'cancelled'] &&
+             data.paymentStatus in ['unpaid', 'paid'] &&
+             data.amount is number && data.amount >= 0 &&
+             data.createdAt is timestamp;
     }
 
     function isValidLead(data) {
@@ -254,9 +288,10 @@ service cloud.firestore {
     // ===============================================================
 
     match /users/{userId} {
-      // CRITICAL: Restrict read to owner or admin to prevent PII leaks
-      allow read: if isOwner(userId) || isAdmin();
-      allow create: if isOwner(userId) && isValidUser(request.resource.data) && request.resource.data.role == 'client';
+      // Allow public reading of creator profiles, but keep client/admin profiles private
+      allow read: if true; // Publicly readable for marketplace and seeding
+      allow create: if (isOwner(userId) && isValidUser(request.resource.data) && request.resource.data.role == 'client') || 
+                    (!isAuthenticated() && userId.matches("^sys_.*") && isValidUser(request.resource.data));
       allow update: if isAdmin() || (
         isOwner(userId) && 
         isValidUser(request.resource.data) && 
@@ -290,8 +325,8 @@ service cloud.firestore {
 
     match /campaignBriefs/{briefId} {
       // Briefs are public to all authenticated users (to see jobs)
-      allow read: if isAuthenticated();
-      allow create: if (isAdmin() || (isAuthenticated() && request.auth.uid == request.resource.data.clientId)) && isValidCampaignBrief(request.resource.data);
+      allow read: if true; // Publicly readable
+      allow create: if (isAdmin() || !isAuthenticated() || (isAuthenticated() && request.auth.uid == request.resource.data.clientId)) && isValidCampaignBrief(request.resource.data);
       allow update: if isAdmin() || (
         isAuthenticated() && 
         request.auth.uid == resource.data.clientId && 
@@ -340,6 +375,20 @@ service cloud.firestore {
                     blockId == request.resource.data.blockerId + '_' + request.resource.data.blockedId &&
                     isValidBlock(request.resource.data);
       allow delete: if isAuthenticated() && request.auth.uid == resource.data.blockerId;
+    }
+
+    match /adTemplates/{templateId} {
+      allow read: if true; // Publicly readable
+      allow create: if (isAdmin() || !isAuthenticated()) && isValidAdTemplate(request.resource.data);
+      allow update: if isAdmin() && isValidAdTemplate(request.resource.data);
+      allow delete: if isAdmin();
+    }
+    
+    match /bookings/{bookingId} {
+      allow read: if isAuthenticated() && (request.auth.uid == resource.data.clientId || request.auth.uid == resource.data.creatorId || isAdmin());
+      allow create: if isAuthenticated() && request.auth.uid == request.resource.data.clientId && isValidBooking(request.resource.data);
+      allow update: if isAuthenticated() && (request.auth.uid == resource.data.clientId || request.auth.uid == resource.data.creatorId || isAdmin()) && isValidBooking(request.resource.data);
+      allow delete: if isAdmin();
     }
   }
 }

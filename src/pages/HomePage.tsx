@@ -1,15 +1,61 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import Hero from '../components/Hero';
 import UGCShowcase from '../components/UGCShowcase';
 import LeadForm from '../components/LeadForm';
 import { motion } from 'motion/react';
+import { auth } from '../firebase';
+import { onAuthStateChanged } from 'firebase/auth';
+import { subscribeToUser } from '../firebaseService';
+import { User } from '../types';
+import { Link } from 'react-router-dom';
+import { LayoutDashboard, ArrowRight } from 'lucide-react';
 
 export default function HomePage() {
+  const [user, setUser] = useState(auth.currentUser);
+  const [userData, setUserData] = useState<User | null>(null);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (u) => {
+      setUser(u);
+    });
+    return () => unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    if (user) {
+      const unsubscribe = subscribeToUser(user.uid, setUserData);
+      return () => unsubscribe();
+    }
+  }, [user]);
+
   return (
     <>
       <Hero />
       
-      {/* Trusted By Section */}
+      {user && (
+        <section className="py-8 bg-zinc-900 border-b border-zinc-800">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div className="bg-zinc-950 border border-zinc-800 rounded-3xl p-6 flex flex-col md:flex-row items-center justify-between gap-6">
+              <div className="flex items-center space-x-4">
+                <div className="w-12 h-12 bg-emerald-500/10 rounded-2xl flex items-center justify-center text-emerald-500">
+                  <LayoutDashboard className="w-6 h-6" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-bold text-white">Welcome back, {user.displayName}</h3>
+                  <p className="text-zinc-500 text-sm">You are logged in as a <span className="text-emerald-500 font-bold uppercase tracking-widest text-[10px]">{userData?.role || 'Client'}</span></p>
+                </div>
+              </div>
+              <Link 
+                to="/dashboard-redirect"
+                className="flex items-center space-x-2 bg-emerald-600 hover:bg-emerald-500 text-white px-6 py-3 rounded-xl font-bold transition-all group"
+              >
+                <span>Go to your Dashboard</span>
+                <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
+              </Link>
+            </div>
+          </div>
+        </section>
+      )}
       <section className="py-12 bg-zinc-950 border-y border-zinc-900">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <p className="text-center text-[10px] font-mono uppercase tracking-[0.3em] text-zinc-600 mb-8">Trusted by local legends in your city</p>

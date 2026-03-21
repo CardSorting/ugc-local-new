@@ -3,11 +3,25 @@ import { auth, db } from '../firebase';
 import { onAuthStateChanged } from 'firebase/auth';
 import { motion, AnimatePresence } from 'motion/react';
 import { LayoutDashboard, Video, DollarSign, User as UserIcon, Settings, LogIn, Clock, CheckCircle2, XCircle, AlertCircle, ExternalLink, Calendar, Briefcase } from 'lucide-react';
-import { signIn, getCreatorApplications, getCreatorPayments, subscribeToUser, getCampaignBriefs, applyToBrief } from '../firebaseService';
-import { CreatorApplication, Payment, User, CampaignBrief } from '../types';
+import { signIn, getCreatorApplications, getCreatorPayments, subscribeToUser, getCampaignBriefs, applyToBrief, updateUser, getCreatorBookings, getAllAdTemplates } from '../firebaseService';
+import { CreatorApplication, Payment, User, CampaignBrief, Booking, AdTemplate } from '../types';
 import { Link } from 'react-router-dom';
 import { CAMPAIGN_TEMPLATES } from '../constants';
-import { Globe, Clock as ClockIcon, Package, CheckCircle, MessageSquare } from 'lucide-react';
+import { Globe, Clock as ClockIcon, Package, CheckCircle, MessageSquare, ChevronLeft, ChevronRight } from 'lucide-react';
+import { 
+  format, 
+  startOfMonth, 
+  endOfMonth, 
+  startOfWeek, 
+  endOfWeek, 
+  eachDayOfInterval, 
+  isSameMonth, 
+  isSameDay, 
+  addMonths, 
+  subMonths,
+  isToday,
+  parseISO
+} from 'date-fns';
 import MessageButton from '../components/MessageButton';
 
 export default function CreatorDashboardPage() {
@@ -17,8 +31,53 @@ export default function CreatorDashboardPage() {
   const [applications, setApplications] = useState<CreatorApplication[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [briefs, setBriefs] = useState<CampaignBrief[]>([]);
-  const [activeTab, setActiveTab] = useState<'overview' | 'briefs' | 'applications' | 'payments' | 'profile'>('overview');
+  const [bookings, setBookings] = useState<Booking[]>([]);
+  const [templates, setTemplates] = useState<AdTemplate[]>([]);
+  const [activeTab, setActiveTab] = useState<'overview' | 'briefs' | 'applications' | 'payments' | 'profile' | 'calendar'>('overview');
   const [applyingId, setApplyingId] = useState<string | null>(null);
+  const [selectedPlatform, setSelectedPlatform] = useState<string>('All');
+  const [isEditingProfile, setIsEditingProfile] = useState(false);
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
+  const [profileForm, setProfileForm] = useState({
+    displayName: '',
+    bio: '',
+    city: '',
+    category: '',
+    phone: '',
+    portfolioUrl: '',
+    socialHandle: ''
+  });
+
+  useEffect(() => {
+    if (userData) {
+      setProfileForm({
+        displayName: userData.displayName || '',
+        bio: userData.bio || '',
+        city: userData.city || '',
+        category: userData.category || '',
+        phone: userData.phone || '',
+        portfolioUrl: userData.portfolioUrl || '',
+        socialHandle: userData.socialHandle || ''
+      });
+    }
+  }, [userData]);
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) return;
+
+    setIsSavingProfile(true);
+    try {
+      await updateUser(user.uid, profileForm);
+      setIsEditingProfile(false);
+    } catch (error) {
+      console.error('Failed to update profile:', error);
+    } finally {
+      setIsSavingProfile(false);
+    }
+  };
+
+  const platforms = ['All', 'TikTok', 'Instagram', 'YouTube', 'Blog', 'Facebook', 'Other'];
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (u) => {
@@ -37,12 +96,16 @@ export default function CreatorDashboardPage() {
       const unsubApps = getCreatorApplications(user.uid, setApplications);
       const unsubPayments = getCreatorPayments(user.uid, setPayments);
       const unsubBriefs = getCampaignBriefs(setBriefs);
+      const unsubBookings = getCreatorBookings(user.uid, setBookings);
+      const unsubTemplates = getAllAdTemplates(setTemplates);
       
       return () => {
         unsubUser();
         unsubApps();
         unsubPayments();
         unsubBriefs();
+        unsubBookings();
+        unsubTemplates();
       };
     }
   }, [user]);
@@ -64,6 +127,10 @@ export default function CreatorDashboardPage() {
   const hasApplied = (briefId: string) => {
     return applications.some(app => app.briefId === briefId);
   };
+
+  const filteredBriefs = briefs.filter(brief => 
+    selectedPlatform === 'All' || brief.platform === selectedPlatform
+  );
 
   if (loading) {
     return (
@@ -104,7 +171,7 @@ export default function CreatorDashboardPage() {
           <h1 className="font-display text-4xl uppercase tracking-tighter mb-4">Wrong Dashboard</h1>
           <p className="text-zinc-400 mb-8">You are currently logged in as a Client. Please use the Client Dashboard to manage your campaigns.</p>
           <Link 
-            to="/dashboard"
+            to="/dashboard-redirect"
             className="w-full flex items-center justify-center space-x-3 bg-emerald-600 hover:bg-emerald-500 text-white py-4 rounded-2xl font-bold transition-all"
           >
             <span>Go to Client Dashboard</span>
@@ -127,21 +194,33 @@ export default function CreatorDashboardPage() {
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
         <div className="flex flex-col md:flex-row md:items-center justify-between mb-12 gap-6">
           <div>
-            <h1 className="font-display text-5xl uppercase tracking-tighter mb-2">Creator Hub</h1>
+            <div className="flex items-center space-x-3 mb-2">
+              <h1 className="font-display text-5xl uppercase tracking-tighter">Creator Hub</h1>
+              <span className="text-[10px] font-bold uppercase tracking-widest px-3 py-1 bg-emerald-500/10 text-emerald-500 border border-emerald-500/20 rounded-full">
+                Creator
+              </span>
+            </div>
             <p className="text-zinc-500">Manage your applications and track your local impact.</p>
           </div>
           <div className="flex bg-zinc-900 p-1 rounded-2xl border border-zinc-800 overflow-x-auto custom-scrollbar">
-            {(['overview', 'briefs', 'applications', 'payments', 'profile'] as const).map((tab) => (
+            {[
+              { id: 'overview', label: 'Overview' },
+              { id: 'briefs', label: 'Available Briefs' },
+              { id: 'applications', label: 'My Applications' },
+              { id: 'payments', label: 'Payments' },
+              { id: 'profile', label: 'Profile' },
+              { id: 'calendar', label: 'Calendar' }
+            ].map((tab) => (
               <button
-                key={tab}
-                onClick={() => setActiveTab(tab)}
-                className={`px-6 py-2.5 rounded-xl text-sm font-semibold capitalize transition-all whitespace-nowrap ${
-                  activeTab === tab 
+                key={tab.id}
+                onClick={() => setActiveTab(tab.id as any)}
+                className={`px-6 py-2.5 rounded-xl text-sm font-semibold transition-all whitespace-nowrap ${
+                  activeTab === tab.id 
                     ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-900/20' 
                     : 'text-zinc-400 hover:text-white'
                 }`}
               >
-                {tab}
+                {tab.label}
               </button>
             ))}
           </div>
@@ -156,7 +235,7 @@ export default function CreatorDashboardPage() {
               exit={{ opacity: 0, y: -20 }}
               className="space-y-8"
             >
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
                 <div className="bg-zinc-900 border border-zinc-800 p-8 rounded-[32px]">
                   <div className="w-10 h-10 bg-emerald-500/10 rounded-xl flex items-center justify-center text-emerald-500 mb-4">
                     <DollarSign className="w-5 h-5" />
@@ -173,10 +252,17 @@ export default function CreatorDashboardPage() {
                 </div>
                 <div className="bg-zinc-900 border border-zinc-800 p-8 rounded-[32px]">
                   <div className="w-10 h-10 bg-blue-500/10 rounded-xl flex items-center justify-center text-blue-500 mb-4">
-                    <Briefcase className="w-5 h-5" />
+                    <Calendar className="w-5 h-5" />
                   </div>
-                  <div className="text-4xl font-display text-white mb-1">{briefs.length}</div>
-                  <div className="text-sm font-mono text-zinc-500 uppercase tracking-wider">Available Briefs</div>
+                  <div className="text-4xl font-display text-white mb-1">{bookings.filter(b => b.status === 'confirmed').length}</div>
+                  <div className="text-sm font-mono text-zinc-500 uppercase tracking-wider">Upcoming Work</div>
+                </div>
+                <div className="bg-zinc-900 border border-zinc-800 p-8 rounded-[32px]">
+                  <div className="w-10 h-10 bg-purple-500/10 rounded-xl flex items-center justify-center text-purple-500 mb-4">
+                    <CheckCircle2 className="w-5 h-5" />
+                  </div>
+                  <div className="text-4xl font-display text-white mb-1">{applications.length}</div>
+                  <div className="text-sm font-mono text-zinc-500 uppercase tracking-wider">Applications</div>
                 </div>
               </div>
 
@@ -194,7 +280,14 @@ export default function CreatorDashboardPage() {
                         <div key={brief.id} className="flex items-center justify-between p-4 bg-zinc-950 rounded-2xl border border-zinc-800">
                           <div>
                             <div className="font-semibold text-white">{brief.title}</div>
-                            <div className="text-xs text-zinc-500">Budget: ${brief.budget}</div>
+                            <div className="flex items-center space-x-2">
+                              <span className="text-xs text-zinc-500">Budget: ${brief.budget}</span>
+                              {brief.platform && (
+                                <span className="text-[10px] font-bold uppercase tracking-widest px-2 py-0.5 bg-zinc-800 text-zinc-400 rounded-full border border-zinc-700">
+                                  {brief.platform}
+                                </span>
+                              )}
+                            </div>
                           </div>
                           <div className="flex items-center space-x-3">
                             <div className="text-right mr-4">
@@ -261,19 +354,34 @@ export default function CreatorDashboardPage() {
               exit={{ opacity: 0, y: -20 }}
               className="bg-zinc-900 border border-zinc-800 rounded-[32px] overflow-hidden"
             >
-              <div className="p-8 border-b border-zinc-800">
+              <div className="p-8 border-b border-zinc-800 flex flex-col md:flex-row md:items-center justify-between gap-6">
                 <h2 className="text-2xl font-bold">Available Campaign Briefs</h2>
+                <div className="flex items-center space-x-2 bg-zinc-950 p-1 rounded-xl border border-zinc-800 overflow-x-auto custom-scrollbar">
+                  {platforms.map((platform) => (
+                    <button
+                      key={platform}
+                      onClick={() => setSelectedPlatform(platform)}
+                      className={`px-4 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap ${
+                        selectedPlatform === platform
+                          ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-900/20'
+                          : 'text-zinc-500 hover:text-white'
+                      }`}
+                    >
+                      {platform}
+                    </button>
+                  ))}
+                </div>
               </div>
               <div className="p-8">
-                {briefs.length === 0 ? (
+                {filteredBriefs.length === 0 ? (
                   <div className="text-center py-20">
                     <Briefcase className="w-16 h-16 text-zinc-800 mx-auto mb-6" />
-                    <h3 className="text-xl font-bold text-white mb-2">No active briefs</h3>
-                    <p className="text-zinc-500">Check back later for new opportunities from local businesses.</p>
+                    <h3 className="text-xl font-bold text-white mb-2">No briefs found</h3>
+                    <p className="text-zinc-500">Try adjusting your platform filter or check back later.</p>
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 gap-6">
-                    {briefs.map((brief) => (
+                    {filteredBriefs.map((brief) => (
                       <div key={brief.id} className="p-8 bg-zinc-950 rounded-[32px] border border-zinc-800 hover:border-emerald-500/30 transition-all group">
                         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-8">
                           <div className="flex-grow">
@@ -501,6 +609,17 @@ export default function CreatorDashboardPage() {
             </motion.div>
           )}
 
+          {activeTab === 'calendar' && (
+            <motion.div
+              key="calendar"
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -20 }}
+            >
+              <CalendarView bookings={bookings} templates={templates} />
+            </motion.div>
+          )}
+
           {activeTab === 'profile' && (
             <motion.div
               key="profile"
@@ -510,58 +629,305 @@ export default function CreatorDashboardPage() {
               className="max-w-2xl mx-auto"
             >
               <div className="bg-zinc-900 border border-zinc-800 rounded-[32px] p-8 sm:p-12">
-                <div className="flex items-center space-x-6 mb-12">
-                  <div className="relative group">
-                    {user.photoURL ? (
-                      <img src={user.photoURL} alt={user.displayName || ''} className="w-24 h-24 rounded-3xl object-cover border-2 border-zinc-800 group-hover:border-emerald-500/50 transition-all" referrerPolicy="no-referrer" />
-                    ) : (
-                      <div className="w-24 h-24 bg-zinc-800 rounded-3xl flex items-center justify-center border-2 border-zinc-800 group-hover:border-emerald-500/50 transition-all">
-                        <UserIcon className="w-10 h-10 text-zinc-600" />
+                {!isEditingProfile ? (
+                  <>
+                    <div className="flex items-center space-x-6 mb-12">
+                      <div className="relative group">
+                        {user.photoURL ? (
+                          <img src={user.photoURL} alt={user.displayName || ''} className="w-24 h-24 rounded-3xl object-cover border-2 border-zinc-800 group-hover:border-emerald-500/50 transition-all" referrerPolicy="no-referrer" />
+                        ) : (
+                          <div className="w-24 h-24 bg-zinc-800 rounded-3xl flex items-center justify-center border-2 border-zinc-800 group-hover:border-emerald-500/50 transition-all">
+                            <UserIcon className="w-10 h-10 text-zinc-600" />
+                          </div>
+                        )}
+                        <div className="absolute -bottom-2 -right-2 w-8 h-8 bg-emerald-600 rounded-xl flex items-center justify-center border-4 border-zinc-900">
+                          <Settings className="w-4 h-4 text-white" />
+                        </div>
                       </div>
-                    )}
-                    <div className="absolute -bottom-2 -right-2 w-8 h-8 bg-emerald-600 rounded-xl flex items-center justify-center border-4 border-zinc-900">
-                      <Settings className="w-4 h-4 text-white" />
+                      <div>
+                        <h2 className="text-3xl font-bold text-white mb-1">{userData?.displayName}</h2>
+                        <p className="text-zinc-500">{user.email}</p>
+                      </div>
                     </div>
-                  </div>
-                  <div>
-                    <h2 className="text-3xl font-bold text-white mb-1">{user.displayName}</h2>
-                    <p className="text-zinc-500">{user.email}</p>
-                  </div>
-                </div>
 
-                <div className="space-y-6">
-                  <div className="p-6 bg-zinc-950 rounded-2xl border border-zinc-800">
-                    <div className="flex items-center justify-between mb-4">
-                      <h3 className="font-bold text-white">Account Status</h3>
-                      <span className="px-3 py-1 bg-emerald-500/10 text-emerald-500 rounded-full text-[10px] font-bold uppercase tracking-wider">Active Creator</span>
+                    <div className="space-y-6">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+                        <div className="space-y-1">
+                          <label className="text-[10px] font-mono uppercase tracking-widest text-zinc-500">Category</label>
+                          <p className="text-white font-medium">{userData?.category || 'Not set'}</p>
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[10px] font-mono uppercase tracking-widest text-zinc-500">Location</label>
+                          <p className="text-white font-medium">{userData?.city || 'Not set'}</p>
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[10px] font-mono uppercase tracking-widest text-zinc-500">Phone</label>
+                          <p className="text-white font-medium">{userData?.phone || 'Not set'}</p>
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[10px] font-mono uppercase tracking-widest text-zinc-500">Social Handle</label>
+                          <p className="text-white font-medium">{userData?.socialHandle || 'Not set'}</p>
+                        </div>
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-mono uppercase tracking-widest text-zinc-500">Bio</label>
+                        <p className="text-zinc-400 text-sm leading-relaxed">{userData?.bio || 'No bio provided yet.'}</p>
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-mono uppercase tracking-widest text-zinc-500">Portfolio</label>
+                        {userData?.portfolioUrl ? (
+                          <a href={userData.portfolioUrl} target="_blank" rel="noopener noreferrer" className="text-emerald-500 hover:underline flex items-center space-x-2">
+                            <span>View Portfolio</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        ) : (
+                          <p className="text-zinc-600 italic text-sm">No portfolio link added.</p>
+                        )}
+                      </div>
+
+                      <div className="pt-8 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <button 
+                          onClick={() => setIsEditingProfile(true)}
+                          className="flex items-center justify-center space-x-2 bg-emerald-600 hover:bg-emerald-500 text-white py-4 rounded-xl font-semibold transition-all"
+                        >
+                          <UserIcon className="w-4 h-4" />
+                          <span>Edit Profile</span>
+                        </button>
+                        <button className="flex items-center justify-center space-x-2 bg-zinc-800 hover:bg-zinc-700 text-white py-4 rounded-xl font-semibold transition-all">
+                          <Settings className="w-4 h-4" />
+                          <span>Account Settings</span>
+                        </button>
+                      </div>
                     </div>
-                    <p className="text-sm text-zinc-500">Your account is in good standing. You are eligible to receive new campaign briefs.</p>
-                  </div>
+                  </>
+                ) : (
+                  <form onSubmit={handleSaveProfile} className="space-y-6">
+                    <div className="flex items-center justify-between mb-8">
+                      <h2 className="text-2xl font-bold text-white">Edit Profile</h2>
+                      <button 
+                        type="button"
+                        onClick={() => setIsEditingProfile(false)}
+                        className="text-zinc-500 hover:text-white"
+                      >
+                        Cancel
+                      </button>
+                    </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <button className="flex items-center justify-center space-x-2 bg-zinc-800 hover:bg-zinc-700 text-white py-4 rounded-xl font-semibold transition-all">
-                      <UserIcon className="w-4 h-4" />
-                      <span>Edit Profile</span>
+                    <div className="space-y-4">
+                      <div className="space-y-2">
+                        <label className="text-xs font-mono uppercase tracking-widest text-zinc-500">Display Name</label>
+                        <input
+                          type="text"
+                          value={profileForm.displayName}
+                          onChange={(e) => setProfileForm({ ...profileForm, displayName: e.target.value })}
+                          className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-white focus:border-emerald-500 outline-none transition-all"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div className="space-y-2">
+                          <label className="text-xs font-mono uppercase tracking-widest text-zinc-500">Category</label>
+                          <input
+                            type="text"
+                            value={profileForm.category}
+                            onChange={(e) => setProfileForm({ ...profileForm, category: e.target.value })}
+                            className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-white focus:border-emerald-500 outline-none transition-all"
+                            placeholder="e.g. Lifestyle, Tech"
+                          />
+                        </div>
+                        <div className="space-y-2">
+                          <label className="text-xs font-mono uppercase tracking-widest text-zinc-500">City</label>
+                          <input
+                            type="text"
+                            value={profileForm.city}
+                            onChange={(e) => setProfileForm({ ...profileForm, city: e.target.value })}
+                            className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-white focus:border-emerald-500 outline-none transition-all"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div className="space-y-2">
+                          <label className="text-xs font-mono uppercase tracking-widest text-zinc-500">Phone</label>
+                          <input
+                            type="tel"
+                            value={profileForm.phone}
+                            onChange={(e) => setProfileForm({ ...profileForm, phone: e.target.value })}
+                            className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-white focus:border-emerald-500 outline-none transition-all"
+                          />
+                        </div>
+                        <div className="space-y-2">
+                          <label className="text-xs font-mono uppercase tracking-widest text-zinc-500">Social Handle</label>
+                          <input
+                            type="text"
+                            value={profileForm.socialHandle}
+                            onChange={(e) => setProfileForm({ ...profileForm, socialHandle: e.target.value })}
+                            className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-white focus:border-emerald-500 outline-none transition-all"
+                            placeholder="@username"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="space-y-2">
+                        <label className="text-xs font-mono uppercase tracking-widest text-zinc-500">Portfolio URL</label>
+                        <input
+                          type="url"
+                          value={profileForm.portfolioUrl}
+                          onChange={(e) => setProfileForm({ ...profileForm, portfolioUrl: e.target.value })}
+                          className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-white focus:border-emerald-500 outline-none transition-all"
+                          placeholder="https://..."
+                        />
+                      </div>
+
+                      <div className="space-y-2">
+                        <label className="text-xs font-mono uppercase tracking-widest text-zinc-500">Bio</label>
+                        <textarea
+                          rows={4}
+                          value={profileForm.bio}
+                          onChange={(e) => setProfileForm({ ...profileForm, bio: e.target.value })}
+                          className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-white focus:border-emerald-500 outline-none transition-all resize-none"
+                        />
+                      </div>
+                    </div>
+
+                    <button
+                      disabled={isSavingProfile}
+                      type="submit"
+                      className="w-full bg-emerald-600 hover:bg-emerald-500 disabled:bg-zinc-800 text-white py-4 rounded-2xl font-bold transition-all shadow-lg shadow-emerald-900/20"
+                    >
+                      {isSavingProfile ? 'Saving Changes...' : 'Save Profile'}
                     </button>
-                    <button className="flex items-center justify-center space-x-2 bg-zinc-800 hover:bg-zinc-700 text-white py-4 rounded-xl font-semibold transition-all">
-                      <Settings className="w-4 h-4" />
-                      <span>Account Settings</span>
-                    </button>
-                  </div>
-
-                  <div className="pt-6 border-t border-zinc-800">
-                    <div className="flex items-start space-x-3 text-amber-500/80 bg-amber-500/5 p-4 rounded-xl border border-amber-500/10">
-                      <AlertCircle className="w-5 h-5 mt-0.5 flex-shrink-0" />
-                      <p className="text-xs leading-relaxed">
-                        To update your payment method or tax information, please contact our talent support team directly.
-                      </p>
-                    </div>
-                  </div>
-                </div>
+                  </form>
+                )}
               </div>
             </motion.div>
           )}
         </AnimatePresence>
+      </div>
+    </div>
+  );
+}
+
+function CalendarView({ bookings, templates }: { bookings: Booking[], templates: AdTemplate[] }) {
+  const [currentMonth, setCurrentMonth] = useState(new Date());
+  
+  const monthStart = startOfMonth(currentMonth);
+  const monthEnd = endOfMonth(monthStart);
+  const startDate = startOfWeek(monthStart);
+  const endDate = endOfWeek(monthEnd);
+  
+  const calendarDays = eachDayOfInterval({
+    start: startDate,
+    end: endDate,
+  });
+
+  const nextMonth = () => setCurrentMonth(addMonths(currentMonth, 1));
+  const prevMonth = () => setCurrentMonth(subMonths(currentMonth, 1));
+
+  const getBookingsForDay = (day: Date) => {
+    return bookings.filter(booking => isSameDay(parseISO(booking.scheduledDate), day));
+  };
+
+  return (
+    <div className="bg-zinc-900 border border-zinc-800 rounded-[32px] overflow-hidden">
+      <div className="p-8 border-b border-zinc-800 flex items-center justify-between bg-zinc-900/50">
+        <div>
+          <h2 className="text-2xl font-bold text-white">{format(currentMonth, 'MMMM yyyy')}</h2>
+          <p className="text-zinc-500 text-sm">Manage your upcoming content schedule</p>
+        </div>
+        <div className="flex items-center space-x-2">
+          <button 
+            onClick={prevMonth}
+            className="p-2 hover:bg-zinc-800 rounded-xl text-zinc-400 hover:text-white transition-all border border-zinc-800"
+          >
+            <ChevronLeft className="w-5 h-5" />
+          </button>
+          <button 
+            onClick={() => setCurrentMonth(new Date())}
+            className="px-4 py-2 hover:bg-zinc-800 rounded-xl text-xs font-bold text-zinc-400 hover:text-white transition-all border border-zinc-800 uppercase tracking-widest"
+          >
+            Today
+          </button>
+          <button 
+            onClick={nextMonth}
+            className="p-2 hover:bg-zinc-800 rounded-xl text-zinc-400 hover:text-white transition-all border border-zinc-800"
+          >
+            <ChevronRight className="w-5 h-5" />
+          </button>
+        </div>
+      </div>
+
+      <div className="p-4 sm:p-8">
+        <div className="grid grid-cols-7 mb-4">
+          {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(day => (
+            <div key={day} className="text-center text-[10px] font-mono uppercase tracking-widest text-zinc-500 font-bold">
+              {day}
+            </div>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-7 border-t border-l border-zinc-800 rounded-2xl overflow-hidden">
+          {calendarDays.map((day, i) => {
+            const dayBookings = getBookingsForDay(day);
+            const isCurrentMonth = isSameMonth(day, monthStart);
+            
+            return (
+              <div 
+                key={i} 
+                className={`min-h-[120px] p-2 border-r border-b border-zinc-800 transition-colors ${
+                  !isCurrentMonth ? 'bg-zinc-950/50' : 'bg-zinc-900/20'
+                } ${isToday(day) ? 'bg-emerald-500/5' : ''}`}
+              >
+                <div className="flex justify-between items-start mb-2">
+                  <span className={`text-xs font-mono ${
+                    !isCurrentMonth ? 'text-zinc-700' : 
+                    isToday(day) ? 'text-emerald-500 font-bold' : 'text-zinc-500'
+                  }`}>
+                    {format(day, 'd')}
+                  </span>
+                </div>
+                
+                <div className="space-y-1">
+                  {dayBookings.map((booking, idx) => {
+                    const template = templates.find(t => t.id === booking.templateId);
+                    return (
+                      <div 
+                        key={idx}
+                        className={`p-1.5 rounded-lg text-[10px] leading-tight border ${
+                          booking.status === 'confirmed' ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-500' :
+                          booking.status === 'pending' ? 'bg-amber-500/10 border-amber-500/20 text-amber-500' :
+                          'bg-zinc-800 border-zinc-700 text-zinc-400'
+                        }`}
+                      >
+                        <div className="font-bold truncate">{template?.name || 'Booking'}</div>
+                        <div className="opacity-70 truncate">${booking.amount}</div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="p-8 bg-zinc-950/50 border-t border-zinc-800">
+        <div className="flex flex-wrap gap-6">
+          <div className="flex items-center space-x-2">
+            <div className="w-3 h-3 rounded-full bg-emerald-500"></div>
+            <span className="text-xs text-zinc-500 uppercase tracking-wider font-mono">Confirmed</span>
+          </div>
+          <div className="flex items-center space-x-2">
+            <div className="w-3 h-3 rounded-full bg-amber-500"></div>
+            <span className="text-xs text-zinc-500 uppercase tracking-wider font-mono">Pending</span>
+          </div>
+          <div className="flex items-center space-x-2">
+            <div className="w-3 h-3 rounded-full bg-zinc-700"></div>
+            <span className="text-xs text-zinc-500 uppercase tracking-wider font-mono">Other</span>
+          </div>
+        </div>
       </div>
     </div>
   );

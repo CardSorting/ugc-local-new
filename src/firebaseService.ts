@@ -1,5 +1,5 @@
 import { auth, db, googleProvider, signInWithPopup, signOut, onAuthStateChanged, doc, getDoc, setDoc, collection, addDoc, query, orderBy, onSnapshot, where, getDocFromServer, Timestamp, getDocs, limit, updateDoc, deleteDoc } from './firebase';
-import { User, Lead, CreatorApplication, Payment, CampaignBrief, Notification, Chat, Message, Block } from './types';
+import { User, Lead, CreatorApplication, Payment, CampaignBrief, Notification, Chat, Message, Block, AdTemplate, Booking } from './types';
 
 export enum OperationType {
   CREATE = 'create',
@@ -105,7 +105,7 @@ export const submitLead = async (leadData: Omit<Lead, 'id' | 'createdAt' | 'stat
   try {
     const lead: Omit<Lead, 'id'> = {
       ...leadData,
-      createdAt: new Date().toISOString(),
+      createdAt: Timestamp.now(),
       status: 'new'
     };
     const docRef = await addDoc(collection(db, path), lead);
@@ -129,7 +129,7 @@ export const submitCreatorApplication = async (appData: Omit<CreatorApplication,
     const application: Omit<CreatorApplication, 'id'> = {
       ...appData,
       uid: auth.currentUser?.uid,
-      createdAt: new Date().toISOString(),
+      createdAt: Timestamp.now(),
       status: 'pending'
     };
     const docRef = await addDoc(collection(db, path), application);
@@ -170,7 +170,7 @@ export const createCampaignBrief = async (briefData: Omit<CampaignBrief, 'id' | 
   try {
     const brief: Omit<CampaignBrief, 'id'> = {
       ...briefData,
-      createdAt: new Date().toISOString(),
+      createdAt: Timestamp.now(),
       status: 'active'
     };
     const docRef = await addDoc(collection(db, path), brief);
@@ -265,7 +265,7 @@ export const updateApplicationStatus = async (appId: string, status: CreatorAppl
           message: `Your application status has been updated to: ${status}`,
           type: status === 'accepted' ? 'success' : status === 'rejected' ? 'error' : 'info',
           read: false,
-          createdAt: new Date().toISOString(),
+          createdAt: Timestamp.now(),
           link: '/creator-dashboard'
         });
       }
@@ -283,12 +283,12 @@ export const applyToBrief = async (briefId: string, userData: User) => {
       briefId,
       name: userData.displayName || 'Anonymous',
       email: userData.email,
-      phone: 'N/A', // Placeholder as it's required by schema but not in User object
-      portfolioUrl: 'https://placeholder.com', // Placeholder
-      socialHandle: '@anonymous', // Placeholder
-      experience: 'Applied via dashboard brief.',
-      city: 'Remote', // Placeholder
-      createdAt: new Date().toISOString(),
+      phone: userData.phone || 'N/A',
+      portfolioUrl: userData.portfolioUrl || 'https://localugc.com/portfolio',
+      socialHandle: userData.socialHandle || '@ugccreator',
+      experience: userData.bio || 'Applied via dashboard brief.',
+      city: userData.city || 'Remote',
+      createdAt: Timestamp.now(),
       status: 'pending'
     };
     const docRef = await addDoc(collection(db, path), application);
@@ -304,7 +304,7 @@ export const applyToBrief = async (briefId: string, userData: User) => {
         message: `${userData.displayName} has applied to your brief: ${briefData.title}`,
         type: 'info',
         read: false,
-        createdAt: new Date().toISOString(),
+        createdAt: Timestamp.now(),
         link: '/dashboard'
       });
     }
@@ -315,12 +315,96 @@ export const applyToBrief = async (briefId: string, userData: User) => {
   }
 };
 
+export const updateUser = async (uid: string, data: Partial<User>) => {
+  const path = `users/${uid}`;
+  try {
+    const userRef = doc(db, 'users', uid);
+    await updateDoc(userRef, data);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+};
+
+export const seedDatabase = async () => {
+  try {
+    // 1. Seed Ad Templates
+    const templatesPath = 'adTemplates';
+    const templates: Omit<AdTemplate, 'id'>[] = [
+      { name: 'UGC Video Review', description: '60-second high-quality video review of your product.', price: 150, platform: 'TikTok', type: 'Video' },
+      { name: 'Instagram Reel Feature', description: 'Dynamic Reel showcasing your local business.', price: 120, platform: 'Instagram', type: 'Reel' },
+      { name: 'Product Photography', description: '5 high-resolution photos for your social media.', price: 80, platform: 'Instagram', type: 'Post' },
+      { name: 'YouTube Shoutout', description: '30-second shoutout in a local vlog.', price: 200, platform: 'YouTube', type: 'Video' }
+    ];
+
+    for (const t of templates) {
+      const q = query(collection(db, templatesPath), where('name', '==', t.name));
+      const snap = await getDocs(q);
+      if (snap.empty) {
+        await addDoc(collection(db, templatesPath), t);
+      }
+    }
+
+    // 2. Seed some initial creators (system creators)
+    const creators = [
+      { uid: 'sys_creator_1', email: 'sarah@example.com', displayName: 'Sarah Jenkins', photoURL: 'https://picsum.photos/seed/sarah/200', role: 'creator', category: 'Lifestyle', popularity: 15400, city: 'Austin', bio: 'Passionate about local food and hidden gems.', rating: 4.9 },
+      { uid: 'sys_creator_2', email: 'mike@example.com', displayName: 'Mike Chen', photoURL: 'https://picsum.photos/seed/mike/200', role: 'creator', category: 'Tech', popularity: 8200, city: 'Seattle', bio: 'Tech reviewer and gadget enthusiast.', rating: 4.7 },
+      { uid: 'sys_creator_3', email: 'elena@example.com', displayName: 'Elena Rodriguez', photoURL: 'https://picsum.photos/seed/elena/200', role: 'creator', category: 'Fashion', popularity: 22100, city: 'Miami', bio: 'Fashion blogger with a focus on sustainable brands.', rating: 4.8 }
+    ];
+
+    for (const c of creators) {
+      const userDoc = await getDoc(doc(db, 'users', c.uid));
+      if (!userDoc.exists()) {
+        await setDoc(doc(db, 'users', c.uid), c);
+      }
+    }
+
+    // 3. Seed some active briefs
+    const briefsPath = 'campaignBriefs';
+    const sampleBriefs: Omit<CampaignBrief, 'id'>[] = [
+      { 
+        clientId: 'sys_client_1', 
+        title: 'New Coffee Shop Launch', 
+        description: 'We are opening a new specialty coffee shop and need 3 creators to visit and post about it.', 
+        requirements: 'Must have at least 5k followers and be based in Austin.', 
+        budget: 500, 
+        status: 'active', 
+        createdAt: Timestamp.now(), 
+        deadline: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString(),
+        type: 'Video'
+      },
+      { 
+        clientId: 'sys_client_2', 
+        title: 'Eco-Friendly Skincare Review', 
+        description: 'Looking for creators to test our new organic face serum.', 
+        requirements: 'Experience in skincare reviews preferred.', 
+        budget: 300, 
+        status: 'active', 
+        createdAt: Timestamp.now(), 
+        deadline: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+        type: 'Reel'
+      }
+    ];
+
+    for (const b of sampleBriefs) {
+      const q = query(collection(db, briefsPath), where('title', '==', b.title));
+      const snap = await getDocs(q);
+      if (snap.empty) {
+        await addDoc(collection(db, briefsPath), b);
+      }
+    }
+
+    console.log('Database seeded successfully!');
+  } catch (error) {
+    console.error('Error seeding database:', error);
+  }
+};
+
 export const createPayment = async (paymentData: Omit<Payment, 'id' | 'createdAt'>) => {
   const path = 'payments';
   try {
     const payment: Omit<Payment, 'id'> = {
       ...paymentData,
-      createdAt: new Date().toISOString()
+      createdAt: Timestamp.now()
     };
     const docRef = await addDoc(collection(db, path), payment);
 
@@ -331,7 +415,7 @@ export const createPayment = async (paymentData: Omit<Payment, 'id' | 'createdAt
       message: `You have received a payment of ${paymentData.amount} ${paymentData.currency}`,
       type: 'success',
       read: false,
-      createdAt: new Date().toISOString(),
+      createdAt: Timestamp.now(),
       link: '/creator-dashboard'
     });
 
@@ -443,7 +527,7 @@ export const notifyAdmins = async (title: string, message: string, link?: string
       message,
       type: 'info',
       read: false,
-      createdAt: new Date().toISOString(),
+      createdAt: Timestamp.now(),
       link
     }));
 
@@ -498,7 +582,7 @@ export const sendMessage = async (chatId: string, senderId: string, text: string
       chatId,
       senderId,
       text,
-      createdAt: new Date().toISOString(),
+      createdAt: Timestamp.now(),
       read: false
     };
     
@@ -527,7 +611,7 @@ export const sendMessage = async (chatId: string, senderId: string, text: string
           message: text.length > 50 ? text.substring(0, 47) + '...' : text,
           type: 'info',
           read: false,
-          createdAt: new Date().toISOString(),
+          createdAt: Timestamp.now(),
           link: `/messages?chatId=${chatId}`
         });
       }
@@ -630,3 +714,79 @@ export const checkAmIBlocked = (blockerId: string, blockedId: string, callback: 
     callback(doc.exists());
   }, (error) => handleFirestoreError(error, OperationType.GET, path));
 };
+
+export const getAllAdTemplates = (callback: (templates: AdTemplate[]) => void) => {
+  const path = 'adTemplates';
+  return onSnapshot(collection(db, path), (snapshot) => {
+    const templates = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as AdTemplate));
+    callback(templates);
+  });
+};
+
+export const createAdTemplate = async (template: Omit<AdTemplate, 'id'>) => {
+  const path = 'adTemplates';
+  try {
+    const docRef = await addDoc(collection(db, path), template);
+    return docRef.id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+};
+
+export const createBooking = async (booking: Omit<Booking, 'id'>) => {
+  const path = 'bookings';
+  try {
+    const docRef = await addDoc(collection(db, path), {
+      ...booking,
+      createdAt: Timestamp.now(),
+      scheduledDate: Timestamp.fromDate(new Date(booking.scheduledDate))
+    });
+    return docRef.id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+};
+
+export const getCreatorBookings = (creatorId: string, callback: (bookings: Booking[]) => void) => {
+  const path = 'bookings';
+  const q = query(collection(db, path), where('creatorId', '==', creatorId));
+  return onSnapshot(q, (snapshot) => {
+    const bookings = snapshot.docs.map(doc => {
+      const data = doc.data();
+      return { 
+        id: doc.id, 
+        ...data,
+        scheduledDate: data.scheduledDate?.toDate?.()?.toISOString() || data.scheduledDate,
+        createdAt: data.createdAt?.toDate?.()?.toISOString() || data.createdAt
+      } as Booking;
+    });
+    callback(bookings);
+  }, (error) => handleFirestoreError(error, OperationType.LIST, path));
+};
+
+export const getClientBookings = (clientId: string, callback: (bookings: Booking[]) => void) => {
+  const path = 'bookings';
+  const q = query(collection(db, path), where('clientId', '==', clientId));
+  return onSnapshot(q, (snapshot) => {
+    const bookings = snapshot.docs.map(doc => {
+      const data = doc.data();
+      return { 
+        id: doc.id, 
+        ...data,
+        scheduledDate: data.scheduledDate?.toDate?.()?.toISOString() || data.scheduledDate,
+        createdAt: data.createdAt?.toDate?.()?.toISOString() || data.createdAt
+      } as Booking;
+    });
+    callback(bookings);
+  }, (error) => handleFirestoreError(error, OperationType.LIST, path));
+};
+
+export const getCreators = (callback: (creators: User[]) => void) => {
+  const path = 'users';
+  const q = query(collection(db, path), where('role', '==', 'creator'));
+  return onSnapshot(q, (snapshot) => {
+    const creators = snapshot.docs.map(doc => ({ uid: doc.id, ...doc.data() } as User));
+    callback(creators);
+  }, (error) => handleFirestoreError(error, OperationType.LIST, path));
+};
+

@@ -23,7 +23,8 @@ import {
   Phone,
   Mail,
   MapPin,
-  X
+  X,
+  Layers
 } from 'lucide-react';
 import { 
   signIn, 
@@ -36,22 +37,25 @@ import {
   updateApplicationStatus,
   createPayment,
   getAllCampaignBriefs,
-  updateCampaignBriefStatus
+  updateCampaignBriefStatus,
+  getAllAdTemplates,
+  createAdTemplate
 } from '../firebaseService';
-import { User, Lead, CreatorApplication, Payment, CampaignBrief } from '../types';
+import { User, Lead, CreatorApplication, Payment, CampaignBrief, AdTemplate } from '../types';
 import { Link } from 'react-router-dom';
 
 export default function AdminDashboardPage() {
   const [user, setUser] = useState(auth.currentUser);
   const [userData, setUserData] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<'users' | 'leads' | 'applications' | 'payments' | 'briefs'>('users');
+  const [activeTab, setActiveTab] = useState<'users' | 'leads' | 'applications' | 'payments' | 'briefs' | 'templates'>('users');
   
   // Data State
   const [users, setUsers] = useState<User[]>([]);
   const [leads, setLeads] = useState<Lead[]>([]);
   const [applications, setApplications] = useState<CreatorApplication[]>([]);
   const [briefs, setBriefs] = useState<CampaignBrief[]>([]);
+  const [templates, setTemplates] = useState<AdTemplate[]>([]);
   
   // UI State
   const [searchQuery, setSearchQuery] = useState('');
@@ -63,6 +67,14 @@ export default function AdminDashboardPage() {
   const [selectedApp, setSelectedApp] = useState<CreatorApplication | null>(null);
   const [appSortField, setAppSortField] = useState<'status' | 'createdAt' | 'name'>('createdAt');
   const [appSortOrder, setAppSortOrder] = useState<'asc' | 'desc'>('desc');
+  const [isTemplateModalOpen, setIsTemplateModalOpen] = useState(false);
+  const [newTemplate, setNewTemplate] = useState<Omit<AdTemplate, 'id'>>({
+    name: '',
+    description: '',
+    price: 0,
+    platform: 'Instagram',
+    type: 'Video'
+  });
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (u) => {
@@ -88,12 +100,14 @@ export default function AdminDashboardPage() {
       const unsubLeads = getAllLeads(setLeads);
       const unsubApps = getAllCreatorApplications(setApplications);
       const unsubBriefs = getAllCampaignBriefs(setBriefs);
+      const unsubTemplates = getAllAdTemplates(setTemplates);
       
       return () => {
         unsubUsers();
         unsubLeads();
         unsubApps();
         unsubBriefs();
+        unsubTemplates();
       };
     }
   }, [userData]);
@@ -188,12 +202,12 @@ export default function AdminDashboardPage() {
             <AlertCircle className="w-10 h-10 text-red-500" />
           </div>
           <h1 className="font-display text-4xl uppercase tracking-tighter mb-4">Access Denied</h1>
-          <p className="text-zinc-400 mb-8">You do not have administrative privileges. If you believe this is an error, please contact support.</p>
+          <p className="text-zinc-400 mb-8">You do not have administrative privileges. Please use your role-specific dashboard.</p>
           <Link 
-            to="/"
+            to="/dashboard-redirect"
             className="w-full flex items-center justify-center space-x-3 bg-emerald-600 hover:bg-emerald-500 text-white py-4 rounded-2xl font-bold transition-all"
           >
-            <span>Return Home</span>
+            <span>Go to My Dashboard</span>
           </Link>
         </div>
       </div>
@@ -205,7 +219,12 @@ export default function AdminDashboardPage() {
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
         <div className="flex flex-col md:flex-row md:items-center justify-between mb-12 gap-6">
           <div>
-            <h1 className="font-display text-5xl uppercase tracking-tighter mb-2">Admin Console</h1>
+            <div className="flex items-center space-x-3 mb-2">
+              <h1 className="font-display text-5xl uppercase tracking-tighter">Admin Console</h1>
+              <span className="text-[10px] font-bold uppercase tracking-widest px-3 py-1 bg-red-500/10 text-red-500 border border-red-500/20 rounded-full">
+                Admin
+              </span>
+            </div>
             <p className="text-zinc-500">Manage users, track leads, and oversee creator operations.</p>
           </div>
           <div className="flex bg-zinc-900 p-1 rounded-2xl border border-zinc-800 overflow-x-auto custom-scrollbar">
@@ -214,7 +233,8 @@ export default function AdminDashboardPage() {
               { id: 'leads', label: 'Leads', icon: <FileText className="w-4 h-4" /> },
               { id: 'applications', label: 'Applications', icon: <UserCheck className="w-4 h-4" /> },
               { id: 'briefs', label: 'Briefs', icon: <LayoutDashboard className="w-4 h-4" /> },
-              { id: 'payments', label: 'Payments', icon: <DollarSign className="w-4 h-4" /> }
+              { id: 'payments', label: 'Payments', icon: <DollarSign className="w-4 h-4" /> },
+              { id: 'templates', label: 'Templates', icon: <Layers className="w-4 h-4" /> }
             ].map((tab) => (
               <button
                 key={tab.id}
@@ -573,6 +593,49 @@ export default function AdminDashboardPage() {
               </button>
             </motion.div>
           )}
+
+          {activeTab === 'templates' && (
+            <motion.div
+              key="templates"
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -20 }}
+              className="space-y-6"
+            >
+              <div className="flex justify-between items-center bg-zinc-900/50 border border-zinc-800 p-6 rounded-3xl">
+                <div>
+                  <h2 className="text-2xl font-bold text-white uppercase tracking-tighter">Ad Templates</h2>
+                  <p className="text-zinc-500 text-sm">Manage pre-set templates for businesses to buy.</p>
+                </div>
+                <button
+                  onClick={() => setIsTemplateModalOpen(true)}
+                  className="flex items-center space-x-2 bg-emerald-600 hover:bg-emerald-500 text-white px-6 py-3 rounded-2xl font-bold transition-all shadow-lg shadow-emerald-900/20"
+                >
+                  <Plus className="w-5 h-5" />
+                  <span>Add Template</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                {templates.map((template) => (
+                  <div key={template.id} className="bg-zinc-900 border border-zinc-800 rounded-[32px] p-8 hover:border-emerald-500/30 transition-all group">
+                    <div className="flex justify-between items-start mb-6">
+                      <span className="px-3 py-1 bg-zinc-950 border border-zinc-800 rounded-full text-[10px] font-bold uppercase tracking-widest text-zinc-400">
+                        {template.platform} • {template.type}
+                      </span>
+                      <span className="text-2xl font-bold text-emerald-500 tracking-tighter">${template.price}</span>
+                    </div>
+                    <h3 className="text-xl font-bold text-white mb-3 group-hover:text-emerald-500 transition-colors">{template.name}</h3>
+                    <p className="text-zinc-500 text-sm leading-relaxed mb-6 line-clamp-3">{template.description}</p>
+                    <div className="flex items-center space-x-2 text-zinc-600">
+                      <Clock className="w-4 h-4" />
+                      <span className="text-[10px] font-mono uppercase tracking-widest">Standard Delivery</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </motion.div>
+          )}
         </AnimatePresence>
       </div>
 
@@ -761,6 +824,103 @@ export default function AdminDashboardPage() {
                     )}
                   </div>
                 </div>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+      {/* Template Modal */}
+      <AnimatePresence>
+        {isTemplateModalOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setIsTemplateModalOpen(false)}
+              className="absolute inset-0 bg-black/80 backdrop-blur-md"
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 20 }}
+              className="relative bg-zinc-900 border border-zinc-800 w-full max-w-md rounded-[40px] p-10 shadow-2xl"
+            >
+              <div className="flex justify-between items-center mb-8">
+                <h2 className="font-display text-3xl uppercase tracking-tighter text-white">New Template</h2>
+                <button onClick={() => setIsTemplateModalOpen(false)} className="p-2 hover:bg-zinc-800 rounded-full text-zinc-500 transition-colors">
+                  <X className="w-6 h-6" />
+                </button>
+              </div>
+              
+              <div className="space-y-6">
+                <div>
+                  <label className="block text-[10px] font-mono uppercase tracking-widest text-zinc-500 mb-2">Template Name</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Viral TikTok Hook"
+                    className="w-full bg-zinc-950 border border-zinc-800 rounded-2xl px-5 py-4 text-white focus:outline-none focus:border-emerald-500 transition-colors"
+                    value={newTemplate.name}
+                    onChange={(e) => setNewTemplate({ ...newTemplate, name: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-mono uppercase tracking-widest text-zinc-500 mb-2">Description</label>
+                  <textarea
+                    placeholder="Describe what the business gets..."
+                    className="w-full bg-zinc-950 border border-zinc-800 rounded-2xl px-5 py-4 text-white focus:outline-none focus:border-emerald-500 transition-colors h-32 resize-none"
+                    value={newTemplate.description}
+                    onChange={(e) => setNewTemplate({ ...newTemplate, description: e.target.value })}
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-[10px] font-mono uppercase tracking-widest text-zinc-500 mb-2">Price ($)</label>
+                    <input
+                      type="number"
+                      className="w-full bg-zinc-950 border border-zinc-800 rounded-2xl px-5 py-4 text-white focus:outline-none focus:border-emerald-500 transition-colors"
+                      value={newTemplate.price}
+                      onChange={(e) => setNewTemplate({ ...newTemplate, price: Number(e.target.value) })}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-mono uppercase tracking-widest text-zinc-500 mb-2">Platform</label>
+                    <select
+                      className="w-full bg-zinc-950 border border-zinc-800 rounded-2xl px-5 py-4 text-white focus:outline-none focus:border-emerald-500 transition-colors appearance-none"
+                      value={newTemplate.platform}
+                      onChange={(e) => setNewTemplate({ ...newTemplate, platform: e.target.value as any })}
+                    >
+                      <option value="Instagram">Instagram</option>
+                      <option value="TikTok">TikTok</option>
+                      <option value="YouTube">YouTube</option>
+                      <option value="Facebook">Facebook</option>
+                      <option value="Other">Other</option>
+                    </select>
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[10px] font-mono uppercase tracking-widest text-zinc-500 mb-2">Content Type</label>
+                  <select
+                    className="w-full bg-zinc-950 border border-zinc-800 rounded-2xl px-5 py-4 text-white focus:outline-none focus:border-emerald-500 transition-colors appearance-none"
+                    value={newTemplate.type}
+                    onChange={(e) => setNewTemplate({ ...newTemplate, type: e.target.value as any })}
+                  >
+                    <option value="Video">Video</option>
+                    <option value="Post">Post</option>
+                    <option value="Story">Story</option>
+                    <option value="Reel">Reel</option>
+                  </select>
+                </div>
+                <button
+                  onClick={async () => {
+                    await createAdTemplate(newTemplate);
+                    setIsTemplateModalOpen(false);
+                    setNewTemplate({ name: '', description: '', price: 0, platform: 'Instagram', type: 'Video' });
+                  }}
+                  className="w-full py-5 bg-emerald-600 text-white rounded-2xl font-bold hover:bg-emerald-500 transition-all shadow-xl shadow-emerald-900/20 mt-4"
+                >
+                  Create Template
+                </button>
               </div>
             </motion.div>
           </div>

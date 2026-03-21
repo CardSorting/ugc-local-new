@@ -35,19 +35,22 @@ export default function Navbar() {
     { name: 'Showcase', path: isHome ? '#showcase' : '/#showcase', type: 'anchor' },
     { name: 'Services', path: isHome ? '#services' : '/#services', type: 'anchor' },
     { name: 'Creators', path: '/creators', type: 'link' },
+    { name: 'Marketplace', path: '/marketplace', type: 'link' },
   ];
 
-  const dashboardPath = userData?.role === 'admin' 
-    ? '/admin' 
-    : userData?.role === 'creator' 
-      ? '/creator-dashboard' 
-      : '/dashboard';
+  const dashboardPath = '/dashboard-redirect';
 
   const dashboardLabel = userData?.role === 'admin' 
     ? 'Admin' 
     : userData?.role === 'creator' 
       ? 'Creator' 
       : 'Client';
+
+  const roleColor = userData?.role === 'admin' 
+    ? 'text-red-500 bg-red-500/10 border-red-500/20' 
+    : userData?.role === 'creator' 
+      ? 'text-emerald-500 bg-emerald-500/10 border-emerald-500/20' 
+      : 'text-blue-500 bg-blue-500/10 border-blue-500/20';
 
   return (
     <nav className="fixed top-0 left-0 right-0 z-50 bg-zinc-950/80 backdrop-blur-md border-b border-zinc-800">
@@ -97,7 +100,9 @@ export default function Navbar() {
                   ) : (
                     <UserIcon className="w-4 h-4 text-zinc-500" />
                   )}
-                  <span className="text-xs font-medium text-zinc-300">{dashboardLabel}</span>
+                  <span className={`text-[10px] font-bold uppercase tracking-widest px-2 py-0.5 rounded-full border ${roleColor}`}>
+                    {dashboardLabel}
+                  </span>
                 </Link>
                 <button 
                   onClick={logout}
@@ -172,7 +177,9 @@ export default function Navbar() {
                     className="flex items-center space-x-2 text-zinc-300"
                   >
                     <LayoutDashboard className="w-5 h-5" />
-                    <span>{dashboardLabel} Dashboard</span>
+                    <span className={`text-[10px] font-bold uppercase tracking-widest px-2 py-0.5 rounded-full border ${roleColor}`}>
+                      {dashboardLabel} Dashboard
+                    </span>
                   </Link>
                   <button onClick={() => { logout(); setIsMenuOpen(false); }} className="flex items-center space-x-2 text-zinc-300">
                     <LogOut className="w-5 h-5" />
