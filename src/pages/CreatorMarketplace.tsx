@@ -49,7 +49,7 @@ const CreatorMarketplace: React.FC = () => {
   const [isBookingModalOpen, setIsBookingModalOpen] = useState(false);
   const [isSuccessModalOpen, setIsSuccessModalOpen] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [sortBy, setSortBy] = useState<'popularity' | 'rating'>('popularity');
+  const [sortBy, setSortBy] = useState<'popularity' | 'rating' | 'distance'>('popularity');
   const [dateFilter, setDateFilter] = useState<string>('');
   const [allBookingsForFilter, setAllBookingsForFilter] = useState<Booking[]>([]);
   const [favorites, setFavorites] = useState<Favorite[]>([]);
@@ -157,6 +157,21 @@ const CreatorMarketplace: React.FC = () => {
     result = [...result].sort((a, b) => {
       if (sortBy === 'rating') {
         return (b.rating || 0) - (a.rating || 0);
+      }
+      if (sortBy === 'distance' && currentUserProfile?.latitude && currentUserProfile?.longitude) {
+        const distA = a.latitude && a.longitude ? calculateDistance(
+          currentUserProfile.latitude,
+          currentUserProfile.longitude,
+          a.latitude,
+          a.longitude
+        ) : Infinity;
+        const distB = b.latitude && b.longitude ? calculateDistance(
+          currentUserProfile.latitude,
+          currentUserProfile.longitude,
+          b.latitude,
+          b.longitude
+        ) : Infinity;
+        return distA - distB;
       }
       return (b.popularity || 0) - (a.popularity || 0);
     });
@@ -315,6 +330,7 @@ const CreatorMarketplace: React.FC = () => {
               >
                 <option value="popularity">Popularity</option>
                 <option value="rating">Highest Rating</option>
+                <option value="distance">Distance</option>
               </select>
             </div>
             <div className="flex items-center gap-2 bg-white border border-stone-200 rounded-xl px-3 py-2">

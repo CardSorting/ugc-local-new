@@ -15,17 +15,18 @@ import {
 } from 'date-fns';
 import { ChevronLeft, ChevronRight, Calendar as CalendarIcon, Clock, User as UserIcon, DollarSign, X, CheckCircle2, AlertCircle, MessageSquare } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Booking, AdTemplate, User } from '../types';
+import { Booking, AdTemplate, User, Task } from '../types';
 import { getUser } from '../firebaseService';
 import MessageButton from './MessageButton';
 
 interface CalendarViewProps {
   bookings: Booking[];
   templates: AdTemplate[];
+  tasks: Task[];
   currentUserId: string;
 }
 
-export default function CalendarView({ bookings, templates, currentUserId }: CalendarViewProps) {
+export default function CalendarView({ bookings, templates, tasks, currentUserId }: CalendarViewProps) {
   const [currentMonth, setCurrentMonth] = useState(new Date());
   const [selectedBooking, setSelectedBooking] = useState<Booking | null>(null);
   const [clientData, setClientData] = useState<User | null>(null);
@@ -48,6 +49,12 @@ export default function CalendarView({ bookings, templates, currentUserId }: Cal
     return bookings
       .filter(booking => isSameDay(parseISO(booking.scheduledDate), day))
       .sort((a, b) => parseISO(a.scheduledDate).getTime() - parseISO(b.scheduledDate).getTime());
+  };
+
+  const getTasksForDay = (day: Date) => {
+    return tasks
+      .filter(task => task.deadline && isSameDay(parseISO(task.deadline), day))
+      .sort((a, b) => parseISO(a.deadline).getTime() - parseISO(b.deadline).getTime());
   };
 
   useEffect(() => {
@@ -105,6 +112,7 @@ export default function CalendarView({ bookings, templates, currentUserId }: Cal
         <div className="grid grid-cols-7 border-t border-l border-zinc-800 rounded-2xl overflow-hidden">
           {calendarDays.map((day, i) => {
             const dayBookings = getBookingsForDay(day);
+            const dayTasks = getTasksForDay(day);
             const isCurrentMonth = isSameMonth(day, monthStart);
             
             return (
@@ -121,6 +129,21 @@ export default function CalendarView({ bookings, templates, currentUserId }: Cal
                   }`}>
                     {format(day, 'd')}
                   </span>
+                  {dayTasks.length > 0 && (
+                    <div className="flex -space-x-1">
+                      {dayTasks.map((task, idx) => (
+                        <div 
+                          key={idx} 
+                          title={`Deadline: ${task.title}`}
+                          className={`w-2 h-2 rounded-full border border-zinc-900 ${
+                            task.status === 'completed' ? 'bg-blue-500' :
+                            task.status === 'cancelled' ? 'bg-zinc-500' :
+                            'bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.4)]'
+                          }`}
+                        />
+                      ))}
+                    </div>
+                  )}
                 </div>
                 
                 <div className="space-y-1.5">
@@ -202,6 +225,10 @@ export default function CalendarView({ bookings, templates, currentUserId }: Cal
           <div className="flex items-center space-x-2">
             <div className="w-3 h-3 rounded-full bg-zinc-700"></div>
             <span className="text-xs text-zinc-500 uppercase tracking-wider font-mono">Other</span>
+          </div>
+          <div className="flex items-center space-x-2 border-l border-zinc-800 pl-6">
+            <div className="w-2 h-2 rounded-full bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.4)]"></div>
+            <span className="text-xs text-zinc-500 uppercase tracking-wider font-mono">Task Deadline</span>
           </div>
         </div>
       </div>

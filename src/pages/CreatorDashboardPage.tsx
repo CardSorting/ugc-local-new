@@ -41,6 +41,7 @@ export default function CreatorDashboardPage() {
   const [pitches, setPitches] = useState<Pitch[]>([]);
   const [chats, setChats] = useState<Chat[]>([]);
   const [activeTab, setActiveTab] = useState<'overview' | 'briefs' | 'applications' | 'payments' | 'profile' | 'calendar' | 'tasks' | 'pitches'>('overview');
+  const [taskFilter, setTaskFilter] = useState<Task['status'] | 'all'>('all');
   const [applyingId, setApplyingId] = useState<string | null>(null);
   const [selectedPlatform, setSelectedPlatform] = useState<string>('All');
   const [isEditingProfile, setIsEditingProfile] = useState(false);
@@ -564,23 +565,46 @@ export default function CreatorDashboardPage() {
               exit={{ opacity: 0, y: -20 }}
             >
               <div className="bg-zinc-900 border border-zinc-800 rounded-[32px] overflow-hidden">
-                <div className="p-8 border-b border-zinc-800 flex items-center justify-between">
-                  <h2 className="text-2xl font-bold">Your Tasks</h2>
-                  <div className="flex items-center space-x-2 text-sm text-zinc-500">
-                    <CheckSquare className="w-4 h-4" />
-                    <span>{tasks.length} Total Tasks</span>
+                <div className="p-8 border-b border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div>
+                    <h2 className="text-2xl font-bold">Your Tasks</h2>
+                    <div className="flex items-center space-x-2 text-sm text-zinc-500 mt-1">
+                      <CheckSquare className="w-4 h-4" />
+                      <span>{tasks.length} Total Tasks</span>
+                    </div>
+                  </div>
+                  <div className="flex items-center space-x-2 bg-zinc-950 p-1 rounded-xl border border-zinc-800">
+                    {['all', 'pending', 'in-progress', 'review', 'completed', 'cancelled'].map((status) => (
+                      <button
+                        key={status}
+                        onClick={() => setTaskFilter(status as any)}
+                        className={`px-4 py-2 rounded-lg text-xs font-bold uppercase tracking-widest transition-all ${
+                          taskFilter === status
+                            ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-900/20'
+                            : 'text-zinc-500 hover:text-zinc-300'
+                        }`}
+                      >
+                        {status}
+                      </button>
+                    ))}
                   </div>
                 </div>
                 <div className="p-8">
-                  {tasks.length === 0 ? (
+                  {tasks.filter(t => taskFilter === 'all' || t.status === taskFilter).length === 0 ? (
                     <div className="text-center py-20">
                       <CheckSquare className="w-16 h-16 text-zinc-800 mx-auto mb-6" />
-                      <h3 className="text-xl font-bold text-white mb-2">No tasks assigned</h3>
-                      <p className="text-zinc-500">When clients assign you tasks, they will appear here.</p>
+                      <h3 className="text-xl font-bold text-white mb-2">No tasks found</h3>
+                      <p className="text-zinc-500">
+                        {taskFilter === 'all' 
+                          ? "When clients assign you tasks, they will appear here."
+                          : `You don't have any tasks with status "${taskFilter}".`}
+                      </p>
                     </div>
                   ) : (
                     <div className="grid grid-cols-1 gap-6">
-                      {tasks.map((task) => (
+                      {tasks
+                        .filter(t => taskFilter === 'all' || t.status === taskFilter)
+                        .map((task) => (
                         <div key={task.id} className="p-8 bg-zinc-950 rounded-[32px] border border-zinc-800 group">
                           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-8">
                             <div className="flex-grow">
@@ -994,7 +1018,7 @@ export default function CreatorDashboardPage() {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -20 }}
             >
-              <CalendarView bookings={bookings} templates={templates} currentUserId={user.uid} />
+              <CalendarView bookings={bookings} templates={templates} tasks={tasks} currentUserId={user.uid} />
             </motion.div>
           )}
 
