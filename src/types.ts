@@ -128,3 +128,23 @@ export interface Block {
   blockedId: string;
   createdAt: any;
 }
+
+export interface Favorite {
+  id?: string;
+  userId: string;
+  creatorId: string;
+  createdAt: any;
+}
+
+export interface Task {
+  id?: string;
+  clientId: string;
+  creatorId: string;
+  title: string;
+  description: string;
+  deadline: string;
+  budget: number;
+  status: 'pending' | 'in-progress' | 'review' | 'completed' | 'cancelled';
+  createdAt: any;
+  campaignBriefId?: string;
+}

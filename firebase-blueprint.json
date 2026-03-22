@@ -159,6 +159,34 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["clientId", "creatorId", "templateId", "scheduledDate", "status", "paymentStatus", "amount", "createdAt"]
+    },
+    "Favorite": {
+      "title": "Favorite",
+      "description": "User's favorite creator record",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "User ID of the client who favorited" },
+        "creatorId": { "type": "string", "description": "User ID of the creator who was favorited" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "When the favorite was added" }
+      },
+      "required": ["userId", "creatorId", "createdAt"]
+    },
+    "Task": {
+      "title": "Task",
+      "description": "Represents a specific content creation task assigned to a creator.",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string", "description": "User ID of the client who created the task" },
+        "creatorId": { "type": "string", "description": "User ID of the creator assigned to the task" },
+        "title": { "type": "string", "description": "Task title" },
+        "description": { "type": "string", "description": "Task description" },
+        "deadline": { "type": "string", "format": "date-time", "description": "Task deadline" },
+        "budget": { "type": "number", "description": "Task budget" },
+        "status": { "type": "string", "enum": ["pending", "in-progress", "review", "completed", "cancelled"], "description": "Task status" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "When the task was created" },
+        "campaignBriefId": { "type": "string", "description": "Optional brief ID this task is linked to" }
+      },
+      "required": ["clientId", "creatorId", "title", "description", "deadline", "budget", "status", "createdAt"]
     }
   },
   "firestore": {
@@ -205,6 +233,14 @@
     "/bookings/{bookingId}": {
       "schema": "Booking",
       "description": "Creator booking records"
+    },
+    "/favorites/{favoriteId}": {
+      "schema": "Favorite",
+      "description": "User favorite records"
+    },
+    "/tasks/{taskId}": {
+      "schema": "Task",
+      "description": "Creator task records"
     }
   }
 }

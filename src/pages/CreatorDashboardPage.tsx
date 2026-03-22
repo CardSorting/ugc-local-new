@@ -2,9 +2,9 @@ import { useState, useEffect } from 'react';
 import { auth, db } from '../firebase';
 import { onAuthStateChanged } from 'firebase/auth';
 import { motion, AnimatePresence } from 'motion/react';
-import { LayoutDashboard, Video, DollarSign, User as UserIcon, Settings, LogIn, Clock, CheckCircle2, XCircle, AlertCircle, ExternalLink, Calendar, Briefcase } from 'lucide-react';
-import { signIn, getCreatorApplications, getCreatorPayments, subscribeToUser, getCampaignBriefs, applyToBrief, updateUser, getCreatorBookings, getAllAdTemplates } from '../firebaseService';
-import { CreatorApplication, Payment, User, CampaignBrief, Booking, AdTemplate } from '../types';
+import { LayoutDashboard, Video, DollarSign, User as UserIcon, Settings, LogIn, Clock, CheckCircle2, XCircle, AlertCircle, ExternalLink, Calendar, Briefcase, CheckSquare } from 'lucide-react';
+import { signIn, getCreatorApplications, getCreatorPayments, subscribeToUser, getCampaignBriefs, applyToBrief, updateUser, getCreatorBookings, getAllAdTemplates, getCreatorTasks, updateTaskStatus } from '../firebaseService';
+import { CreatorApplication, Payment, User, CampaignBrief, Booking, AdTemplate, Task } from '../types';
 import { Link } from 'react-router-dom';
 import { CAMPAIGN_TEMPLATES } from '../constants';
 import { Globe, Clock as ClockIcon, Package, CheckCircle, MessageSquare, ChevronLeft, ChevronRight } from 'lucide-react';
@@ -20,9 +20,12 @@ import {
   addMonths, 
   subMonths,
   isToday,
-  parseISO
+  parseISO,
+  isAfter,
+  startOfToday
 } from 'date-fns';
 import MessageButton from '../components/MessageButton';
+import CalendarView from '../components/CalendarView';
 
 export default function CreatorDashboardPage() {
   const [user, setUser] = useState(auth.currentUser);
@@ -33,7 +36,8 @@ export default function CreatorDashboardPage() {
   const [briefs, setBriefs] = useState<CampaignBrief[]>([]);
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [templates, setTemplates] = useState<AdTemplate[]>([]);
-  const [activeTab, setActiveTab] = useState<'overview' | 'briefs' | 'applications' | 'payments' | 'profile' | 'calendar'>('overview');
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [activeTab, setActiveTab] = useState<'overview' | 'briefs' | 'applications' | 'payments' | 'profile' | 'calendar' | 'tasks'>('overview');
   const [applyingId, setApplyingId] = useState<string | null>(null);
   const [selectedPlatform, setSelectedPlatform] = useState<string>('All');
   const [isEditingProfile, setIsEditingProfile] = useState(false);
@@ -98,6 +102,7 @@ export default function CreatorDashboardPage() {
       const unsubBriefs = getCampaignBriefs(setBriefs);
       const unsubBookings = getCreatorBookings(user.uid, setBookings);
       const unsubTemplates = getAllAdTemplates(setTemplates);
+      const unsubTasks = getCreatorTasks(user.uid, setTasks);
       
       return () => {
         unsubUser();
@@ -106,6 +111,7 @@ export default function CreatorDashboardPage() {
         unsubBriefs();
         unsubBookings();
         unsubTemplates();
+        unsubTasks();
       };
     }
   }, [user]);
@@ -121,6 +127,14 @@ export default function CreatorDashboardPage() {
       console.error('Failed to apply:', error);
     } finally {
       setApplyingId(null);
+    }
+  };
+
+  const handleUpdateTaskStatus = async (taskId: string, status: Task['status']) => {
+    try {
+      await updateTaskStatus(taskId, status);
+    } catch (error) {
+      console.error('Failed to update task status:', error);
     }
   };
 
@@ -189,6 +203,10 @@ export default function CreatorDashboardPage() {
     .filter(p => p.status === 'pending')
     .reduce((sum, p) => sum + p.amount, 0);
 
+  const upcomingBookings = bookings
+    .filter(b => b.status === 'confirmed' && isAfter(parseISO(b.scheduledDate), startOfToday()))
+    .sort((a, b) => parseISO(a.scheduledDate).getTime() - parseISO(b.scheduledDate).getTime());
+
   return (
     <div className="pt-24 min-h-screen bg-zinc-950">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
@@ -208,6 +226,7 @@ export default function CreatorDashboardPage() {
               { id: 'briefs', label: 'Available Briefs' },
               { id: 'applications', label: 'My Applications' },
               { id: 'payments', label: 'Payments' },
+              { id: 'tasks', label: 'Tasks' },
               { id: 'profile', label: 'Profile' },
               { id: 'calendar', label: 'Calendar' }
             ].map((tab) => (
@@ -263,6 +282,13 @@ export default function CreatorDashboardPage() {
                   </div>
                   <div className="text-4xl font-display text-white mb-1">{applications.length}</div>
                   <div className="text-sm font-mono text-zinc-500 uppercase tracking-wider">Applications</div>
+                </div>
+                <div className="bg-zinc-900 border border-zinc-800 p-8 rounded-[32px]">
+                  <div className="w-10 h-10 bg-emerald-500/10 rounded-xl flex items-center justify-center text-emerald-500 mb-4">
+                    <CheckSquare className="w-5 h-5" />
+                  </div>
+                  <div className="text-4xl font-display text-white mb-1">{tasks.filter(t => t.status !== 'completed' && t.status !== 'cancelled').length}</div>
+                  <div className="text-sm font-mono text-zinc-500 uppercase tracking-wider">Active Tasks</div>
                 </div>
               </div>
 
@@ -341,6 +367,131 @@ export default function CreatorDashboardPage() {
                       ))
                     )}
                   </div>
+                </div>
+
+                <div className="bg-zinc-900 border border-zinc-800 rounded-[32px] overflow-hidden">
+                  <div className="p-8 border-b border-zinc-800 flex items-center justify-between">
+                    <h2 className="text-xl font-bold">Upcoming Bookings</h2>
+                    <button onClick={() => setActiveTab('calendar')} className="text-emerald-500 text-sm font-semibold hover:text-emerald-400">View Calendar</button>
+                  </div>
+                  <div className="p-8 space-y-4">
+                    {upcomingBookings.length === 0 ? (
+                      <p className="text-zinc-500 text-center py-8">No upcoming bookings scheduled.</p>
+                    ) : (
+                      upcomingBookings.slice(0, 3).map((booking) => {
+                        const template = templates.find(t => t.id === booking.templateId);
+                        return (
+                          <div key={booking.id} className="flex items-center justify-between p-4 bg-zinc-950 rounded-2xl border border-zinc-800">
+                            <div className="flex items-center space-x-4">
+                              <div className="w-10 h-10 bg-emerald-500/10 rounded-xl flex items-center justify-center text-emerald-500">
+                                <Calendar className="w-5 h-5" />
+                              </div>
+                              <div>
+                                <div className="font-semibold text-white">{template?.name || 'Booking'}</div>
+                                <div className="text-xs text-zinc-500">{format(parseISO(booking.scheduledDate), 'MMM d, yyyy • HH:mm')}</div>
+                              </div>
+                            </div>
+                            <div className="text-right">
+                              <div className="font-bold text-white">${booking.amount}</div>
+                              <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-500">Confirmed</div>
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              </div>
+            </motion.div>
+          )}
+
+          {activeTab === 'tasks' && (
+            <motion.div
+              key="tasks"
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -20 }}
+            >
+              <div className="bg-zinc-900 border border-zinc-800 rounded-[32px] overflow-hidden">
+                <div className="p-8 border-b border-zinc-800 flex items-center justify-between">
+                  <h2 className="text-2xl font-bold">Your Tasks</h2>
+                  <div className="flex items-center space-x-2 text-sm text-zinc-500">
+                    <CheckSquare className="w-4 h-4" />
+                    <span>{tasks.length} Total Tasks</span>
+                  </div>
+                </div>
+                <div className="p-8">
+                  {tasks.length === 0 ? (
+                    <div className="text-center py-20">
+                      <CheckSquare className="w-16 h-16 text-zinc-800 mx-auto mb-6" />
+                      <h3 className="text-xl font-bold text-white mb-2">No tasks assigned</h3>
+                      <p className="text-zinc-500">When clients assign you tasks, they will appear here.</p>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 gap-6">
+                      {tasks.map((task) => (
+                        <div key={task.id} className="p-8 bg-zinc-950 rounded-[32px] border border-zinc-800 group">
+                          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-8">
+                            <div className="flex-grow">
+                              <div className="flex items-center space-x-3 mb-4">
+                                <span className={`px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-widest ${
+                                  task.status === 'completed' ? 'bg-emerald-500/10 text-emerald-500' :
+                                  task.status === 'in-progress' ? 'bg-blue-500/10 text-blue-500' :
+                                  task.status === 'review' ? 'bg-amber-500/10 text-amber-500' :
+                                  task.status === 'cancelled' ? 'bg-red-500/10 text-red-500' :
+                                  'bg-zinc-500/10 text-zinc-500'
+                                }`}>
+                                  {task.status}
+                                </span>
+                                <span className="text-zinc-600 text-xs font-mono">ID: {task.id?.slice(0, 8)}</span>
+                              </div>
+                              <h3 className="text-2xl font-bold text-white mb-3">{task.title}</h3>
+                              <p className="text-zinc-400 mb-6 leading-relaxed max-w-3xl">{task.description}</p>
+                              
+                              <div className="flex flex-wrap gap-8">
+                                <div className="space-y-1">
+                                  <div className="text-[10px] font-mono uppercase tracking-widest text-zinc-500">Budget</div>
+                                  <div className="text-xl font-bold text-white">${task.budget}</div>
+                                </div>
+                                <div className="space-y-1">
+                                  <div className="text-[10px] font-mono uppercase tracking-widest text-zinc-500">Deadline</div>
+                                  <div className="text-xl font-bold text-white">{new Date(task.deadline).toLocaleDateString()}</div>
+                                </div>
+                              </div>
+                            </div>
+                            <div className="flex flex-col space-y-3 lg:w-48">
+                              {task.status === 'pending' && (
+                                <button 
+                                  onClick={() => handleUpdateTaskStatus(task.id!, 'in-progress')}
+                                  className="w-full bg-emerald-600 hover:bg-emerald-500 text-white py-4 rounded-2xl font-bold transition-all shadow-lg shadow-emerald-900/20"
+                                >
+                                  Accept Task
+                                </button>
+                              )}
+                              {task.status === 'in-progress' && (
+                                <button 
+                                  onClick={() => handleUpdateTaskStatus(task.id!, 'review')}
+                                  className="w-full bg-blue-600 hover:bg-blue-500 text-white py-4 rounded-2xl font-bold transition-all shadow-lg shadow-blue-900/20"
+                                >
+                                  Submit for Review
+                                </button>
+                              )}
+                              {task.status === 'review' && (
+                                <div className="w-full bg-zinc-800 text-zinc-500 py-4 rounded-2xl font-bold text-center">
+                                  Under Review
+                                </div>
+                              )}
+                              <MessageButton 
+                                recipientId={task.clientId} 
+                                currentUserId={user.uid}
+                                className="w-full bg-zinc-900 hover:bg-zinc-800 text-zinc-400 py-4 rounded-2xl font-bold transition-all border border-zinc-800 flex items-center justify-center space-x-2"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             </motion.div>
@@ -616,7 +767,7 @@ export default function CreatorDashboardPage() {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -20 }}
             >
-              <CalendarView bookings={bookings} templates={templates} />
+              <CalendarView bookings={bookings} templates={templates} currentUserId={user.uid} />
             </motion.div>
           )}
 
@@ -805,129 +956,6 @@ export default function CreatorDashboardPage() {
             </motion.div>
           )}
         </AnimatePresence>
-      </div>
-    </div>
-  );
-}
-
-function CalendarView({ bookings, templates }: { bookings: Booking[], templates: AdTemplate[] }) {
-  const [currentMonth, setCurrentMonth] = useState(new Date());
-  
-  const monthStart = startOfMonth(currentMonth);
-  const monthEnd = endOfMonth(monthStart);
-  const startDate = startOfWeek(monthStart);
-  const endDate = endOfWeek(monthEnd);
-  
-  const calendarDays = eachDayOfInterval({
-    start: startDate,
-    end: endDate,
-  });
-
-  const nextMonth = () => setCurrentMonth(addMonths(currentMonth, 1));
-  const prevMonth = () => setCurrentMonth(subMonths(currentMonth, 1));
-
-  const getBookingsForDay = (day: Date) => {
-    return bookings.filter(booking => isSameDay(parseISO(booking.scheduledDate), day));
-  };
-
-  return (
-    <div className="bg-zinc-900 border border-zinc-800 rounded-[32px] overflow-hidden">
-      <div className="p-8 border-b border-zinc-800 flex items-center justify-between bg-zinc-900/50">
-        <div>
-          <h2 className="text-2xl font-bold text-white">{format(currentMonth, 'MMMM yyyy')}</h2>
-          <p className="text-zinc-500 text-sm">Manage your upcoming content schedule</p>
-        </div>
-        <div className="flex items-center space-x-2">
-          <button 
-            onClick={prevMonth}
-            className="p-2 hover:bg-zinc-800 rounded-xl text-zinc-400 hover:text-white transition-all border border-zinc-800"
-          >
-            <ChevronLeft className="w-5 h-5" />
-          </button>
-          <button 
-            onClick={() => setCurrentMonth(new Date())}
-            className="px-4 py-2 hover:bg-zinc-800 rounded-xl text-xs font-bold text-zinc-400 hover:text-white transition-all border border-zinc-800 uppercase tracking-widest"
-          >
-            Today
-          </button>
-          <button 
-            onClick={nextMonth}
-            className="p-2 hover:bg-zinc-800 rounded-xl text-zinc-400 hover:text-white transition-all border border-zinc-800"
-          >
-            <ChevronRight className="w-5 h-5" />
-          </button>
-        </div>
-      </div>
-
-      <div className="p-4 sm:p-8">
-        <div className="grid grid-cols-7 mb-4">
-          {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(day => (
-            <div key={day} className="text-center text-[10px] font-mono uppercase tracking-widest text-zinc-500 font-bold">
-              {day}
-            </div>
-          ))}
-        </div>
-
-        <div className="grid grid-cols-7 border-t border-l border-zinc-800 rounded-2xl overflow-hidden">
-          {calendarDays.map((day, i) => {
-            const dayBookings = getBookingsForDay(day);
-            const isCurrentMonth = isSameMonth(day, monthStart);
-            
-            return (
-              <div 
-                key={i} 
-                className={`min-h-[120px] p-2 border-r border-b border-zinc-800 transition-colors ${
-                  !isCurrentMonth ? 'bg-zinc-950/50' : 'bg-zinc-900/20'
-                } ${isToday(day) ? 'bg-emerald-500/5' : ''}`}
-              >
-                <div className="flex justify-between items-start mb-2">
-                  <span className={`text-xs font-mono ${
-                    !isCurrentMonth ? 'text-zinc-700' : 
-                    isToday(day) ? 'text-emerald-500 font-bold' : 'text-zinc-500'
-                  }`}>
-                    {format(day, 'd')}
-                  </span>
-                </div>
-                
-                <div className="space-y-1">
-                  {dayBookings.map((booking, idx) => {
-                    const template = templates.find(t => t.id === booking.templateId);
-                    return (
-                      <div 
-                        key={idx}
-                        className={`p-1.5 rounded-lg text-[10px] leading-tight border ${
-                          booking.status === 'confirmed' ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-500' :
-                          booking.status === 'pending' ? 'bg-amber-500/10 border-amber-500/20 text-amber-500' :
-                          'bg-zinc-800 border-zinc-700 text-zinc-400'
-                        }`}
-                      >
-                        <div className="font-bold truncate">{template?.name || 'Booking'}</div>
-                        <div className="opacity-70 truncate">${booking.amount}</div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      <div className="p-8 bg-zinc-950/50 border-t border-zinc-800">
-        <div className="flex flex-wrap gap-6">
-          <div className="flex items-center space-x-2">
-            <div className="w-3 h-3 rounded-full bg-emerald-500"></div>
-            <span className="text-xs text-zinc-500 uppercase tracking-wider font-mono">Confirmed</span>
-          </div>
-          <div className="flex items-center space-x-2">
-            <div className="w-3 h-3 rounded-full bg-amber-500"></div>
-            <span className="text-xs text-zinc-500 uppercase tracking-wider font-mono">Pending</span>
-          </div>
-          <div className="flex items-center space-x-2">
-            <div className="w-3 h-3 rounded-full bg-zinc-700"></div>
-            <span className="text-xs text-zinc-500 uppercase tracking-wider font-mono">Other</span>
-          </div>
-        </div>
       </div>
     </div>
   );

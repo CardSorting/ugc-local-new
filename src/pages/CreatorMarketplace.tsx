@@ -13,7 +13,9 @@ import {
   Video,
   Image as ImageIcon,
   Layers,
-  Clock
+  Clock,
+  AlertCircle,
+  Heart
 } from 'lucide-react';
 import { auth } from '../firebase';
 import { onAuthStateChanged } from 'firebase/auth';
@@ -22,9 +24,13 @@ import {
   getAllAdTemplates, 
   createBooking, 
   getClientBookings,
-  createNotification 
+  getCreatorBookings,
+  createNotification,
+  getBookingsByDateRange,
+  toggleFavorite,
+  getUserFavorites
 } from '../firebaseService';
-import { User, AdTemplate, Booking } from '../types';
+import { User, AdTemplate, Booking, Favorite } from '../types';
 import { format } from 'date-fns';
 
 const CreatorMarketplace: React.FC = () => {
@@ -37,10 +43,14 @@ const CreatorMarketplace: React.FC = () => {
   const [selectedCreator, setSelectedCreator] = useState<User | null>(null);
   const [selectedTemplate, setSelectedTemplate] = useState<AdTemplate | null>(null);
   const [bookingDate, setBookingDate] = useState<string>('');
+  const [creatorBookings, setCreatorBookings] = useState<Booking[]>([]);
   const [isBookingModalOpen, setIsBookingModalOpen] = useState(false);
   const [isSuccessModalOpen, setIsSuccessModalOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [sortBy, setSortBy] = useState<'popularity' | 'rating'>('popularity');
+  const [dateFilter, setDateFilter] = useState<string>('');
+  const [allBookingsForFilter, setAllBookingsForFilter] = useState<Booking[]>([]);
+  const [favorites, setFavorites] = useState<Favorite[]>([]);
 
   const categories = ['All', 'Lifestyle', 'Tech', 'Fashion', 'Food', 'Travel', 'Fitness'];
 
@@ -69,6 +79,33 @@ const CreatorMarketplace: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    if (user) {
+      const unsubscribe = getUserFavorites(user.uid, (data) => {
+        setFavorites(data);
+      });
+      return () => unsubscribe();
+    } else {
+      setFavorites([]);
+    }
+  }, [user]);
+
+  useEffect(() => {
+    if (dateFilter) {
+      const start = new Date(dateFilter);
+      start.setHours(0, 0, 0, 0);
+      const end = new Date(dateFilter);
+      end.setHours(23, 59, 59, 999);
+      
+      const unsubscribe = getBookingsByDateRange(start, end, (data) => {
+        setAllBookingsForFilter(data);
+      });
+      return () => unsubscribe();
+    } else {
+      setAllBookingsForFilter([]);
+    }
+  }, [dateFilter]);
+
+  useEffect(() => {
     let result = creators;
 
     if (searchTerm) {
@@ -83,6 +120,11 @@ const CreatorMarketplace: React.FC = () => {
       result = result.filter(c => c.category === selectedCategory);
     }
 
+    if (dateFilter) {
+      const busyCreatorIds = new Set(allBookingsForFilter.map(b => b.creatorId));
+      result = result.filter(c => !busyCreatorIds.has(c.uid));
+    }
+
     // Sorting
     result = [...result].sort((a, b) => {
       if (sortBy === 'rating') {
@@ -92,7 +134,30 @@ const CreatorMarketplace: React.FC = () => {
     });
 
     setFilteredCreators(result);
-  }, [searchTerm, selectedCategory, creators, sortBy]);
+  }, [searchTerm, selectedCategory, creators, sortBy, dateFilter, allBookingsForFilter]);
+
+  useEffect(() => {
+    if (selectedCreator && isBookingModalOpen) {
+      const unsubscribe = getCreatorBookings(selectedCreator.uid, (data) => {
+        setCreatorBookings(data);
+      });
+      return () => unsubscribe();
+    } else {
+      setCreatorBookings([]);
+    }
+  }, [selectedCreator, isBookingModalOpen]);
+
+  const isSlotBooked = (dateStr: string) => {
+    if (!dateStr) return false;
+    const requestedDate = new Date(dateStr);
+    return creatorBookings.some(b => {
+      if (b.status !== 'confirmed' && b.status !== 'pending') return false;
+      const existingDate = new Date(b.scheduledDate);
+      // Check for overlap (within 1 hour)
+      const diff = Math.abs(requestedDate.getTime() - existingDate.getTime());
+      return diff < 60 * 60 * 1000; // 1 hour
+    });
+  };
 
   const handleBookCreator = async () => {
     if (!user || !selectedCreator || !selectedTemplate || !bookingDate) return;
@@ -149,6 +214,19 @@ const CreatorMarketplace: React.FC = () => {
     }
   };
 
+  const handleToggleFavorite = async (creatorId: string) => {
+    if (!user) return;
+    try {
+      await toggleFavorite(user.uid, creatorId);
+    } catch (error) {
+      console.error('Error toggling favorite:', error);
+    }
+  };
+
+  const isFavorited = (creatorId: string) => {
+    return favorites.some(f => f.creatorId === creatorId);
+  };
+
   return (
     <div className="min-h-screen bg-stone-50 pt-20 pb-12 px-4 sm:px-6 lg:px-8">
       <div className="max-w-7xl mx-auto">
@@ -187,6 +265,20 @@ const CreatorMarketplace: React.FC = () => {
               ))}
             </div>
             <div className="flex items-center gap-2 bg-white border border-stone-200 rounded-xl px-3 py-2">
+              <CalendarIcon className="w-4 h-4 text-stone-400" />
+              <input 
+                type="date"
+                className="bg-transparent text-sm text-stone-600 outline-none cursor-pointer"
+                value={dateFilter}
+                onChange={(e) => setDateFilter(e.target.value)}
+              />
+              {dateFilter && (
+                <button onClick={() => setDateFilter('')} className="text-stone-400 hover:text-stone-600">
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+            <div className="flex items-center gap-2 bg-white border border-stone-200 rounded-xl px-3 py-2">
               <Filter className="w-4 h-4 text-stone-400" />
               <select 
                 className="bg-transparent text-sm text-stone-600 outline-none cursor-pointer pr-2"
@@ -222,9 +314,30 @@ const CreatorMarketplace: React.FC = () => {
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                     referrerPolicy="no-referrer"
                   />
-                  <div className="absolute top-3 right-3 bg-white/90 backdrop-blur-sm px-2 py-1 rounded-lg flex items-center gap-1 text-sm font-bold text-stone-900">
-                    <Star className="w-4 h-4 text-yellow-500 fill-yellow-500" />
-                    {creator.rating || '4.9'}
+                  <div className="absolute top-3 right-3 flex gap-2">
+                    {dateFilter && (
+                      <div className="bg-emerald-500 text-white px-2 py-1 rounded-lg flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider shadow-lg">
+                        <CheckCircle className="w-3 h-3" />
+                        Available
+                      </div>
+                    )}
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleToggleFavorite(creator.uid);
+                      }}
+                      className={`p-2 rounded-lg backdrop-blur-sm transition-all ${
+                        isFavorited(creator.uid)
+                          ? 'bg-red-500 text-white'
+                          : 'bg-white/90 text-stone-400 hover:text-red-500'
+                      }`}
+                    >
+                      <Heart className={`w-4 h-4 ${isFavorited(creator.uid) ? 'fill-current' : ''}`} />
+                    </button>
+                    <div className="bg-white/90 backdrop-blur-sm px-2 py-1 rounded-lg flex items-center gap-1 text-sm font-bold text-stone-900">
+                      <Star className="w-4 h-4 text-yellow-500 fill-yellow-500" />
+                      {creator.rating || '4.9'}
+                    </div>
                   </div>
                 </div>
                 <div className="p-5">
@@ -356,12 +469,22 @@ const CreatorMarketplace: React.FC = () => {
                         Schedule Date
                       </h3>
                       <input
-                        type="date"
-                        min={new Date().toISOString().split('T')[0]}
-                        className="w-full p-4 bg-stone-50 border border-stone-200 rounded-2xl focus:ring-2 focus:ring-emerald-500 outline-none"
+                        type="datetime-local"
+                        min={new Date().toISOString().slice(0, 16)}
+                        className={`w-full p-4 bg-stone-50 border rounded-2xl focus:ring-2 outline-none transition-all ${
+                          isSlotBooked(bookingDate) 
+                            ? 'border-red-500 focus:ring-red-500' 
+                            : 'border-stone-200 focus:ring-emerald-500'
+                        }`}
                         value={bookingDate}
                         onChange={(e) => setBookingDate(e.target.value)}
                       />
+                      {isSlotBooked(bookingDate) && (
+                        <p className="text-red-500 text-xs mt-2 flex items-center gap-1">
+                          <AlertCircle className="w-3 h-3" />
+                          This time slot is already booked. Please select another time.
+                        </p>
+                      )}
                     </div>
 
                     {selectedTemplate && (
@@ -377,8 +500,8 @@ const CreatorMarketplace: React.FC = () => {
                             <span className="text-white">{selectedCreator.displayName}</span>
                           </div>
                           <div className="flex justify-between text-stone-400 text-sm">
-                            <span>Date</span>
-                            <span className="text-white">{bookingDate || 'Not selected'}</span>
+                            <span>Date & Time</span>
+                            <span className="text-white">{bookingDate ? format(new Date(bookingDate), 'MMM d, yyyy • HH:mm') : 'Not selected'}</span>
                           </div>
                           <div className="h-px bg-stone-800 my-2" />
                           <div className="flex justify-between text-lg font-bold">
@@ -387,7 +510,7 @@ const CreatorMarketplace: React.FC = () => {
                           </div>
                         </div>
                         <button
-                          disabled={!bookingDate}
+                          disabled={!bookingDate || isSlotBooked(bookingDate)}
                           onClick={handleBookCreator}
                           className="w-full py-4 bg-emerald-600 text-white rounded-xl font-bold hover:bg-emerald-500 transition-colors flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
                         >

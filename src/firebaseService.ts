@@ -1,5 +1,5 @@
 import { auth, db, googleProvider, signInWithPopup, signOut, onAuthStateChanged, doc, getDoc, setDoc, collection, addDoc, query, orderBy, onSnapshot, where, getDocFromServer, Timestamp, getDocs, limit, updateDoc, deleteDoc } from './firebase';
-import { User, Lead, CreatorApplication, Payment, CampaignBrief, Notification, Chat, Message, Block, AdTemplate, Booking } from './types';
+import { User, Lead, CreatorApplication, Payment, CampaignBrief, Notification, Chat, Message, Block, AdTemplate, Booking, Favorite, Task } from './types';
 
 export enum OperationType {
   CREATE = 'create',
@@ -453,6 +453,20 @@ export const updateCampaignBriefStatus = async (briefId: string, status: Campaig
   }
 };
 
+export const getUser = async (uid: string): Promise<User | null> => {
+  const path = `users/${uid}`;
+  try {
+    const userDoc = await getDoc(doc(db, 'users', uid));
+    if (userDoc.exists()) {
+      return { uid: userDoc.id, ...userDoc.data() } as User;
+    }
+    return null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+    return null;
+  }
+};
+
 export const subscribeToUser = (uid: string, callback: (user: User | null) => void) => {
   const path = `users/${uid}`;
   return onSnapshot(doc(db, 'users', uid), (doc) => {
@@ -736,6 +750,29 @@ export const createAdTemplate = async (template: Omit<AdTemplate, 'id'>) => {
 export const createBooking = async (booking: Omit<Booking, 'id'>) => {
   const path = 'bookings';
   try {
+    // Check for existing confirmed or pending bookings that overlap with the requested time
+    // For simplicity, we assume each booking takes 1 hour
+    const scheduledDate = new Date(booking.scheduledDate);
+    const startOfSlot = new Date(scheduledDate.getTime() - 59 * 60 * 1000); // 59 mins before
+    const endOfSlot = new Date(scheduledDate.getTime() + 59 * 60 * 1000); // 59 mins after
+
+    const q = query(
+      collection(db, path), 
+      where('creatorId', '==', booking.creatorId),
+      where('scheduledDate', '>=', Timestamp.fromDate(startOfSlot)),
+      where('scheduledDate', '<=', Timestamp.fromDate(endOfSlot))
+    );
+    
+    const existingBookings = await getDocs(q);
+    const hasConflict = existingBookings.docs.some(doc => {
+      const data = doc.data();
+      return data.status === 'confirmed' || data.status === 'pending';
+    });
+
+    if (hasConflict) {
+      throw new Error('This date is already booked for this creator.');
+    }
+
     const docRef = await addDoc(collection(db, path), {
       ...booking,
       createdAt: Timestamp.now(),
@@ -744,6 +781,7 @@ export const createBooking = async (booking: Omit<Booking, 'id'>) => {
     return docRef.id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
+    throw error;
   }
 };
 
@@ -762,6 +800,91 @@ export const getCreatorBookings = (creatorId: string, callback: (bookings: Booki
     });
     callback(bookings);
   }, (error) => handleFirestoreError(error, OperationType.LIST, path));
+};
+
+// Task Functions
+export const createTask = async (taskData: Omit<Task, 'id' | 'createdAt' | 'status'>) => {
+  const path = 'tasks';
+  try {
+    const task: Omit<Task, 'id'> = {
+      ...taskData,
+      status: 'pending',
+      createdAt: Timestamp.now()
+    };
+    const docRef = await addDoc(collection(db, path), task);
+
+    // Notify creator
+    await createNotification({
+      uid: taskData.creatorId,
+      title: 'New Task Assigned',
+      message: `You have been assigned a new task: ${taskData.title}`,
+      type: 'info',
+      read: false,
+      createdAt: Timestamp.now(),
+      link: '/creator-dashboard'
+    });
+
+    return docRef.id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+};
+
+export const getClientTasks = (clientId: string, callback: (tasks: Task[]) => void) => {
+  const path = 'tasks';
+  const q = query(collection(db, path), where('clientId', '==', clientId), orderBy('createdAt', 'desc'));
+  return onSnapshot(q, (snapshot) => {
+    const tasks = snapshot.docs.map(doc => {
+      const data = doc.data();
+      return { 
+        id: doc.id, 
+        ...data,
+        createdAt: data.createdAt?.toDate?.()?.toISOString() || data.createdAt
+      } as Task;
+    });
+    callback(tasks);
+  }, (error) => handleFirestoreError(error, OperationType.LIST, path));
+};
+
+export const getCreatorTasks = (creatorId: string, callback: (tasks: Task[]) => void) => {
+  const path = 'tasks';
+  const q = query(collection(db, path), where('creatorId', '==', creatorId), orderBy('createdAt', 'desc'));
+  return onSnapshot(q, (snapshot) => {
+    const tasks = snapshot.docs.map(doc => {
+      const data = doc.data();
+      return { 
+        id: doc.id, 
+        ...data,
+        createdAt: data.createdAt?.toDate?.()?.toISOString() || data.createdAt
+      } as Task;
+    });
+    callback(tasks);
+  }, (error) => handleFirestoreError(error, OperationType.LIST, path));
+};
+
+export const updateTaskStatus = async (taskId: string, status: Task['status']) => {
+  const path = `tasks/${taskId}`;
+  try {
+    const taskRef = doc(db, 'tasks', taskId);
+    await updateDoc(taskRef, { status });
+
+    // Notify client
+    const taskDoc = await getDoc(taskRef);
+    if (taskDoc.exists()) {
+      const taskData = taskDoc.data() as Task;
+      await createNotification({
+        uid: taskData.clientId,
+        title: 'Task Status Updated',
+        message: `The task "${taskData.title}" is now ${status}`,
+        type: 'info',
+        read: false,
+        createdAt: Timestamp.now(),
+        link: '/dashboard'
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
 };
 
 export const getClientBookings = (clientId: string, callback: (bookings: Booking[]) => void) => {
@@ -787,6 +910,63 @@ export const getCreators = (callback: (creators: User[]) => void) => {
   return onSnapshot(q, (snapshot) => {
     const creators = snapshot.docs.map(doc => ({ uid: doc.id, ...doc.data() } as User));
     callback(creators);
+  }, (error) => handleFirestoreError(error, OperationType.LIST, path));
+};
+
+export const getBookingsByDateRange = (startDate: Date, endDate: Date, callback: (bookings: Booking[]) => void) => {
+  const path = 'bookings';
+  const q = query(
+    collection(db, path),
+    where('scheduledDate', '>=', Timestamp.fromDate(startDate)),
+    where('scheduledDate', '<=', Timestamp.fromDate(endDate)),
+    where('status', 'in', ['confirmed', 'pending'])
+  );
+  return onSnapshot(q, (snapshot) => {
+    const bookings = snapshot.docs.map(doc => {
+      const data = doc.data();
+      return { 
+        id: doc.id, 
+        ...data,
+        scheduledDate: data.scheduledDate?.toDate?.()?.toISOString() || data.scheduledDate,
+        createdAt: data.createdAt?.toDate?.()?.toISOString() || data.createdAt
+      } as Booking;
+    });
+    callback(bookings);
+  }, (error) => handleFirestoreError(error, OperationType.LIST, path));
+};
+
+export const toggleFavorite = async (userId: string, creatorId: string) => {
+  const path = 'favorites';
+  try {
+    const q = query(collection(db, path), where('userId', '==', userId), where('creatorId', '==', creatorId));
+    const querySnapshot = await getDocs(q);
+
+    if (!querySnapshot.empty) {
+      // Remove favorite
+      const docId = querySnapshot.docs[0].id;
+      await deleteDoc(doc(db, path, docId));
+      return false; // Not favorited anymore
+    } else {
+      // Add favorite
+      await addDoc(collection(db, path), {
+        userId,
+        creatorId,
+        createdAt: Timestamp.now()
+      });
+      return true; // Favorited
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+    throw error;
+  }
+};
+
+export const getUserFavorites = (userId: string, callback: (favorites: Favorite[]) => void) => {
+  const path = 'favorites';
+  const q = query(collection(db, path), where('userId', '==', userId));
+  return onSnapshot(q, (snapshot) => {
+    const favorites = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Favorite));
+    callback(favorites);
   }, (error) => handleFirestoreError(error, OperationType.LIST, path));
 };
 

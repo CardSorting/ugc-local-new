@@ -2,9 +2,9 @@ import { useState, useEffect } from 'react';
 import { auth, db } from '../firebase';
 import { onAuthStateChanged } from 'firebase/auth';
 import { motion, AnimatePresence } from 'motion/react';
-import { LayoutDashboard, Video, BarChart3, Settings, LogIn, AlertCircle, Plus, X, Calendar, DollarSign, FileText, User as UserIcon, ExternalLink } from 'lucide-react';
-import { signIn, subscribeToUser, createCampaignBrief, getClientCampaignBriefs, getBriefApplications, updateUser } from '../firebaseService';
-import { User, CampaignBrief, CreatorApplication } from '../types';
+import { LayoutDashboard, Video, BarChart3, Settings, LogIn, AlertCircle, Plus, X, Calendar, DollarSign, FileText, User as UserIcon, ExternalLink, Heart, Star, MapPin, CheckSquare, Clock, ChevronRight } from 'lucide-react';
+import { signIn, subscribeToUser, createCampaignBrief, getClientCampaignBriefs, getBriefApplications, updateUser, getUserFavorites, getCreators, toggleFavorite, createTask, getClientTasks, updateTaskStatus } from '../firebaseService';
+import { User, CampaignBrief, CreatorApplication, Favorite, Task } from '../types';
 import { Link } from 'react-router-dom';
 import { CAMPAIGN_TEMPLATES, CampaignTemplate } from '../constants';
 import { GoogleGenAI } from "@google/genai";
@@ -21,7 +21,20 @@ export default function DashboardPage() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isOptimizing, setIsOptimizing] = useState(false);
-  const [activeTab, setActiveTab] = useState<'overview' | 'profile'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'profile' | 'favorites' | 'tasks'>('overview');
+  const [favorites, setFavorites] = useState<Favorite[]>([]);
+  const [creators, setCreators] = useState<User[]>([]);
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [isTaskModalOpen, setIsTaskModalOpen] = useState(false);
+  const [isSubmittingTask, setIsSubmittingTask] = useState(false);
+  const [taskFormData, setTaskFormData] = useState({
+    creatorId: '',
+    title: '',
+    description: '',
+    deadline: '',
+    budget: '',
+    campaignBriefId: ''
+  });
   const [isEditingProfile, setIsEditingProfile] = useState(false);
   const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [profileForm, setProfileForm] = useState({
@@ -147,10 +160,25 @@ export default function DashboardPage() {
           }
         });
       });
+
+      const unsubFavorites = getUserFavorites(user.uid, (data) => {
+        setFavorites(data);
+      });
+
+      const unsubCreators = getCreators((data) => {
+        setCreators(data);
+      });
+
+      const unsubTasks = getClientTasks(user.uid, (data) => {
+        setTasks(data);
+      });
       
       return () => {
         unsubscribe();
         unsubBriefs();
+        unsubFavorites();
+        unsubCreators();
+        unsubTasks();
       };
     }
   }, [user]);
@@ -181,6 +209,49 @@ export default function DashboardPage() {
       setIsSubmitting(false);
     }
   };
+
+  const handleToggleFavorite = async (creatorId: string) => {
+    if (!user) return;
+    try {
+      await toggleFavorite(user.uid, creatorId);
+    } catch (error) {
+      console.error('Failed to toggle favorite:', error);
+    }
+  };
+
+  const handleCreateTask = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) return;
+
+    setIsSubmittingTask(true);
+    try {
+      await createTask({
+        clientId: user.uid,
+        creatorId: taskFormData.creatorId,
+        title: taskFormData.title,
+        description: taskFormData.description,
+        deadline: new Date(taskFormData.deadline).toISOString(),
+        budget: Number(taskFormData.budget),
+        campaignBriefId: taskFormData.campaignBriefId || undefined
+      });
+      setIsTaskModalOpen(false);
+      setTaskFormData({ creatorId: '', title: '', description: '', deadline: '', budget: '', campaignBriefId: '' });
+    } catch (error) {
+      console.error('Failed to create task:', error);
+    } finally {
+      setIsSubmittingTask(false);
+    }
+  };
+
+  const handleUpdateTaskStatus = async (taskId: string, status: Task['status']) => {
+    try {
+      await updateTaskStatus(taskId, status);
+    } catch (error) {
+      console.error('Failed to update task status:', error);
+    }
+  };
+
+  const favoritedCreators = creators.filter(c => favorites.some(f => f.creatorId === c.uid));
 
   if (loading) {
     return (
@@ -266,14 +337,43 @@ export default function DashboardPage() {
               >
                 Profile
               </button>
+              <button
+                onClick={() => setActiveTab('favorites')}
+                className={`px-6 py-2.5 rounded-xl text-sm font-semibold transition-all ${
+                  activeTab === 'favorites' 
+                    ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-900/20' 
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                Favorites
+              </button>
+              <button
+                onClick={() => setActiveTab('tasks')}
+                className={`px-6 py-2.5 rounded-xl text-sm font-semibold transition-all ${
+                  activeTab === 'tasks' 
+                    ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-900/20' 
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                Tasks
+              </button>
             </div>
-            <button 
-              onClick={() => setIsModalOpen(true)}
-              className="flex items-center space-x-2 bg-emerald-600 hover:bg-emerald-500 text-white px-6 py-3 rounded-xl font-semibold transition-all shadow-lg shadow-emerald-900/20"
-            >
-              <Plus className="w-5 h-5" />
-              <span>New Campaign Brief</span>
-            </button>
+            <div className="flex items-center gap-3">
+              <button 
+                onClick={() => setIsTaskModalOpen(true)}
+                className="flex items-center space-x-2 bg-zinc-900 hover:bg-zinc-800 text-white px-6 py-3 rounded-xl font-semibold transition-all border border-zinc-800"
+              >
+                <CheckSquare className="w-5 h-5" />
+                <span>Assign Task</span>
+              </button>
+              <button 
+                onClick={() => setIsModalOpen(true)}
+                className="flex items-center space-x-2 bg-emerald-600 hover:bg-emerald-500 text-white px-6 py-3 rounded-xl font-semibold transition-all shadow-lg shadow-emerald-900/20"
+              >
+                <Plus className="w-5 h-5" />
+                <span>New Campaign Brief</span>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -285,11 +385,28 @@ export default function DashboardPage() {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -20 }}
             >
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-12">
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-12">
                 {[
-                  { label: 'Active Campaigns', value: briefs.filter(b => b.status === 'active').length.toString(), icon: <Video className="w-5 h-5" /> },
-                  { label: 'Total Views', value: '12.4K', icon: <BarChart3 className="w-5 h-5" /> },
-                  { label: 'Avg. Engagement', value: '4.8%', icon: <Settings className="w-5 h-5" /> }
+                  { 
+                    label: 'Total Spend', 
+                    value: `$${briefs.reduce((acc, b) => acc + (Number(b.budget) || 0), 0).toLocaleString()}`, 
+                    icon: <DollarSign className="w-5 h-5" /> 
+                  },
+                  { 
+                    label: 'Active Campaigns', 
+                    value: briefs.filter(b => b.status === 'active').length.toString(), 
+                    icon: <Video className="w-5 h-5" /> 
+                  },
+                  { 
+                    label: 'Total Views', 
+                    value: '12.4K', 
+                    icon: <BarChart3 className="w-5 h-5" /> 
+                  },
+                  { 
+                    label: 'Avg. Engagement', 
+                    value: '4.8%', 
+                    icon: <Settings className="w-5 h-5" /> 
+                  }
                 ].map((stat, i) => (
                   <div key={i} className="bg-zinc-900 border border-zinc-800 p-8 rounded-[32px]">
                     <div className="flex items-center justify-between mb-4">
@@ -301,6 +418,110 @@ export default function DashboardPage() {
                     <div className="text-sm font-mono text-zinc-500 uppercase tracking-wider">{stat.label}</div>
                   </div>
                 ))}
+              </div>
+
+              {/* Performance Highlights */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-12">
+                <div className="bg-zinc-900 border border-zinc-800 rounded-[32px] p-8">
+                  <div className="flex items-center justify-between mb-6">
+                    <h3 className="text-xl font-bold">Performance Highlights</h3>
+                    <Sparkles className="w-5 h-5 text-amber-500" />
+                  </div>
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between p-4 bg-zinc-950 rounded-2xl border border-zinc-800">
+                      <div className="flex items-center space-x-3">
+                        <div className="w-8 h-8 bg-blue-500/10 rounded-lg flex items-center justify-center text-blue-500">
+                          <Users className="w-4 h-4" />
+                        </div>
+                        <span className="text-sm text-zinc-300">Total Applicants</span>
+                      </div>
+                      <span className="font-bold text-white">{Object.values(briefApplications).flat().length}</span>
+                    </div>
+                    <div className="flex items-center justify-between p-4 bg-zinc-950 rounded-2xl border border-zinc-800">
+                      <div className="flex items-center space-x-3">
+                        <div className="w-8 h-8 bg-emerald-500/10 rounded-lg flex items-center justify-center text-emerald-500">
+                          <CheckCircle className="w-4 h-4" />
+                        </div>
+                        <span className="text-sm text-zinc-300">Completed Briefs</span>
+                      </div>
+                      <span className="font-bold text-white">{briefs.filter(b => b.status === 'completed').length}</span>
+                    </div>
+                    <div className="flex items-center justify-between p-4 bg-zinc-950 rounded-2xl border border-zinc-800">
+                      <div className="flex items-center space-x-3">
+                        <div className="w-8 h-8 bg-amber-500/10 rounded-lg flex items-center justify-center text-amber-500">
+                          <ClockIcon className="w-4 h-4" />
+                        </div>
+                        <span className="text-sm text-zinc-300">Draft Briefs</span>
+                      </div>
+                      <span className="font-bold text-white">{briefs.filter(b => b.status === 'draft').length}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="bg-zinc-900 border border-zinc-800 rounded-[32px] p-8">
+                  <div className="flex items-center justify-between mb-6">
+                    <h3 className="text-xl font-bold">Recent Activity</h3>
+                    <ClockIcon className="w-5 h-5 text-zinc-500" />
+                  </div>
+                  <div className="space-y-4">
+                    {briefs.slice(0, 3).map((brief, i) => (
+                      <div key={i} className="flex items-start space-x-3">
+                        <div className="w-2 h-2 mt-2 rounded-full bg-emerald-500" />
+                        <div>
+                          <p className="text-sm text-white font-medium">New brief created: {brief.title}</p>
+                          <p className="text-xs text-zinc-500">{new Date(brief.createdAt || '').toLocaleDateString()}</p>
+                        </div>
+                      </div>
+                    ))}
+                    {briefs.length === 0 && (
+                      <p className="text-sm text-zinc-500 italic">No recent activity to show.</p>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Favorites Summary */}
+              <div className="bg-zinc-900 border border-zinc-800 rounded-[32px] p-8 mb-12">
+                <div className="flex items-center justify-between mb-8">
+                  <div>
+                    <h3 className="text-xl font-bold">Favorite Creators</h3>
+                    <p className="text-sm text-zinc-500 mt-1">Quick access to your preferred talent</p>
+                  </div>
+                  <button 
+                    onClick={() => setActiveTab('favorites')}
+                    className="text-emerald-500 text-sm font-semibold hover:text-emerald-400 flex items-center space-x-1"
+                  >
+                    <span>View All</span>
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+                
+                {favoritedCreators.length === 0 ? (
+                  <div className="text-center py-8 bg-zinc-950 rounded-2xl border border-dashed border-zinc-800">
+                    <Heart className="w-10 h-10 text-zinc-800 mx-auto mb-3" />
+                    <p className="text-zinc-500 text-sm">No favorite creators yet. Browse the marketplace to find talent!</p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-4">
+                    {favoritedCreators.slice(0, 6).map((creator) => (
+                      <div key={creator.uid} className="group relative">
+                        <div className="aspect-square rounded-2xl overflow-hidden border border-zinc-800 group-hover:border-emerald-500/50 transition-all">
+                          <img
+                            src={creator.photoURL || `https://picsum.photos/seed/${creator.uid}/200/200`}
+                            alt={creator.displayName}
+                            className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
+                            referrerPolicy="no-referrer"
+                          />
+                          <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity" />
+                          <div className="absolute bottom-0 left-0 right-0 p-3 translate-y-2 group-hover:translate-y-0 opacity-0 group-hover:opacity-100 transition-all">
+                            <p className="text-xs font-bold text-white truncate">{creator.displayName}</p>
+                            <p className="text-[10px] text-emerald-500 font-mono uppercase">{creator.category}</p>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div className="bg-zinc-900 border border-zinc-800 rounded-[32px] overflow-hidden">
@@ -413,7 +634,86 @@ export default function DashboardPage() {
                 </div>
               </div>
             </motion.div>
-          ) : (
+          ) : activeTab === 'tasks' ? (
+            <motion.div
+              key="tasks"
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -20 }}
+            >
+              <div className="bg-zinc-900 border border-zinc-800 rounded-[32px] overflow-hidden">
+                <div className="p-8 border-b border-zinc-800 flex items-center justify-between">
+                  <h2 className="text-xl font-bold">Assigned Tasks</h2>
+                  <div className="flex items-center space-x-2 text-sm text-zinc-500">
+                    <CheckSquare className="w-4 h-4" />
+                    <span>{tasks.length} Total Tasks</span>
+                  </div>
+                </div>
+                <div className="p-8">
+                  {tasks.length === 0 ? (
+                    <div className="text-center py-12">
+                      <CheckSquare className="w-12 h-12 text-zinc-800 mx-auto mb-4" />
+                      <p className="text-zinc-500">No tasks assigned yet. Start assigning tasks to creators!</p>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 gap-4">
+                      {tasks.map((task) => {
+                        const creator = creators.find(c => c.uid === task.creatorId);
+                        return (
+                          <div key={task.id} className="bg-zinc-950 rounded-2xl border border-zinc-800 p-6 flex flex-col md:flex-row md:items-center justify-between gap-6">
+                            <div className="flex-1">
+                              <div className="flex items-center space-x-3 mb-2">
+                                <h3 className="text-lg font-bold text-white">{task.title}</h3>
+                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
+                                  task.status === 'completed' ? 'bg-emerald-500/10 text-emerald-500' :
+                                  task.status === 'in-progress' ? 'bg-blue-500/10 text-blue-500' :
+                                  task.status === 'review' ? 'bg-amber-500/10 text-amber-500' :
+                                  task.status === 'cancelled' ? 'bg-red-500/10 text-red-500' :
+                                  'bg-zinc-500/10 text-zinc-500'
+                                }`}>
+                                  {task.status}
+                                </span>
+                              </div>
+                              <p className="text-sm text-zinc-400 mb-4 line-clamp-2">{task.description}</p>
+                              <div className="flex flex-wrap gap-4">
+                                <div className="flex items-center space-x-2 text-xs text-zinc-500">
+                                  <UserIcon className="w-3.5 h-3.5" />
+                                  <span>Creator: {creator?.displayName || 'Unknown'}</span>
+                                </div>
+                                <div className="flex items-center space-x-2 text-xs text-zinc-500">
+                                  <Calendar className="w-3.5 h-3.5" />
+                                  <span>Deadline: {new Date(task.deadline).toLocaleDateString()}</span>
+                                </div>
+                                <div className="flex items-center space-x-2 text-xs text-zinc-500">
+                                  <DollarSign className="w-3.5 h-3.5" />
+                                  <span>Budget: ${task.budget}</span>
+                                </div>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-3">
+                              {task.status !== 'completed' && task.status !== 'cancelled' && (
+                                <button
+                                  onClick={() => handleUpdateTaskStatus(task.id!, 'cancelled')}
+                                  className="px-4 py-2 bg-red-500/10 text-red-500 hover:bg-red-500/20 rounded-xl text-xs font-bold transition-all"
+                                >
+                                  Cancel
+                                </button>
+                              )}
+                              <MessageButton 
+                                recipientId={task.creatorId} 
+                                currentUserId={user.uid}
+                                className="bg-zinc-900 hover:bg-zinc-800 text-white px-4 py-2 rounded-xl text-xs font-bold border border-zinc-800 transition-all"
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </motion.div>
+          ) : activeTab === 'profile' ? (
             <motion.div
               key="profile"
               initial={{ opacity: 0, y: 20 }}
@@ -535,9 +835,184 @@ export default function DashboardPage() {
                 )}
               </div>
             </motion.div>
+          ) : (
+            <motion.div
+              key="favorites"
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -20 }}
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-8">
+                {favoritedCreators.length === 0 ? (
+                  <div className="col-span-full text-center py-20 bg-zinc-900 rounded-[32px] border border-zinc-800">
+                    <Heart className="w-12 h-12 text-zinc-800 mx-auto mb-4" />
+                    <p className="text-zinc-500">You haven't favorited any creators yet.</p>
+                    <Link to="/marketplace" className="text-emerald-500 font-bold hover:text-emerald-400 mt-4 inline-block">
+                      Browse Marketplace
+                    </Link>
+                  </div>
+                ) : (
+                  favoritedCreators.map((creator) => (
+                    <div key={creator.uid} className="bg-zinc-900 rounded-[32px] border border-zinc-800 overflow-hidden group hover:border-emerald-500/30 transition-all">
+                      <div className="relative h-48">
+                        <img 
+                          src={creator.photoURL || `https://picsum.photos/seed/${creator.uid}/800/600`} 
+                          alt={creator.displayName || ''} 
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                          referrerPolicy="no-referrer"
+                        />
+                        <button
+                          onClick={() => handleToggleFavorite(creator.uid)}
+                          className="absolute top-4 right-4 p-2 bg-red-500 text-white rounded-xl shadow-lg"
+                        >
+                          <Heart className="w-4 h-4 fill-current" />
+                        </button>
+                      </div>
+                      <div className="p-6">
+                        <div className="flex items-center justify-between mb-2">
+                          <h3 className="text-xl font-bold text-white">{creator.displayName}</h3>
+                          <div className="flex items-center space-x-1 text-amber-500">
+                            <Star className="w-4 h-4 fill-current" />
+                            <span className="text-sm font-bold">4.9</span>
+                          </div>
+                        </div>
+                        <div className="flex items-center text-zinc-500 text-sm mb-4">
+                          <MapPin className="w-4 h-4 mr-1" />
+                          {creator.city || 'Local'}
+                        </div>
+                        <Link 
+                          to="/marketplace" 
+                          className="w-full block text-center bg-zinc-950 hover:bg-zinc-800 text-white py-3 rounded-xl font-bold border border-zinc-800 transition-all"
+                        >
+                          View Profile
+                        </Link>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </motion.div>
           )}
         </AnimatePresence>
       </div>
+
+      {/* Task Assignment Modal */}
+      <AnimatePresence>
+        {isTaskModalOpen && (
+          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setIsTaskModalOpen(false)}
+              className="absolute inset-0 bg-zinc-950/90 backdrop-blur-sm"
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 20 }}
+              className="relative w-full max-w-xl bg-zinc-900 border border-zinc-800 rounded-[32px] overflow-hidden shadow-2xl"
+            >
+              <div className="p-8 border-b border-zinc-800 flex items-center justify-between bg-zinc-900/50">
+                <h2 className="text-2xl font-bold">Assign New Task</h2>
+                <button onClick={() => setIsTaskModalOpen(false)} className="p-2 hover:bg-zinc-800 rounded-xl transition-colors">
+                  <X className="w-6 h-6" />
+                </button>
+              </div>
+              <form onSubmit={handleCreateTask} className="p-8 space-y-6 max-h-[70vh] overflow-y-auto custom-scrollbar">
+                <div className="space-y-4">
+                  <div className="space-y-2">
+                    <label className="text-xs font-mono uppercase tracking-widest text-zinc-500">Select Creator</label>
+                    <select
+                      required
+                      value={taskFormData.creatorId}
+                      onChange={(e) => setTaskFormData({ ...taskFormData, creatorId: e.target.value })}
+                      className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-white focus:border-emerald-500 outline-none transition-all"
+                    >
+                      <option value="">Choose a creator...</option>
+                      {creators.map(creator => (
+                        <option key={creator.uid} value={creator.uid}>{creator.displayName}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="space-y-2">
+                    <label className="text-xs font-mono uppercase tracking-widest text-zinc-500">Task Title</label>
+                    <input
+                      required
+                      type="text"
+                      placeholder="e.g., 30s TikTok Review"
+                      value={taskFormData.title}
+                      onChange={(e) => setTaskFormData({ ...taskFormData, title: e.target.value })}
+                      className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-white focus:border-emerald-500 outline-none transition-all"
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    <label className="text-xs font-mono uppercase tracking-widest text-zinc-500">Description</label>
+                    <textarea
+                      required
+                      rows={4}
+                      placeholder="Describe the deliverables and specific requirements..."
+                      value={taskFormData.description}
+                      onChange={(e) => setTaskFormData({ ...taskFormData, description: e.target.value })}
+                      className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-white focus:border-emerald-500 outline-none transition-all resize-none"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-2">
+                      <label className="text-xs font-mono uppercase tracking-widest text-zinc-500">Budget ($)</label>
+                      <input
+                        required
+                        type="number"
+                        placeholder="150"
+                        value={taskFormData.budget}
+                        onChange={(e) => setTaskFormData({ ...taskFormData, budget: e.target.value })}
+                        className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-white focus:border-emerald-500 outline-none transition-all"
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <label className="text-xs font-mono uppercase tracking-widest text-zinc-500">Deadline</label>
+                      <input
+                        required
+                        type="date"
+                        value={taskFormData.deadline}
+                        onChange={(e) => setTaskFormData({ ...taskFormData, deadline: e.target.value })}
+                        className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-white focus:border-emerald-500 outline-none transition-all"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <label className="text-xs font-mono uppercase tracking-widest text-zinc-500">Link to Campaign (Optional)</label>
+                    <select
+                      value={taskFormData.campaignBriefId}
+                      onChange={(e) => setTaskFormData({ ...taskFormData, campaignBriefId: e.target.value })}
+                      className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-white focus:border-emerald-500 outline-none transition-all"
+                    >
+                      <option value="">No campaign linked</option>
+                      {briefs.map(brief => (
+                        <option key={brief.id} value={brief.id}>{brief.title}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="pt-4">
+                  <button
+                    disabled={isSubmittingTask}
+                    type="submit"
+                    className="w-full bg-emerald-600 hover:bg-emerald-500 disabled:bg-zinc-800 text-white py-4 rounded-2xl font-bold transition-all shadow-lg shadow-emerald-900/20"
+                  >
+                    {isSubmittingTask ? 'Assigning...' : 'Assign Task'}
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
 
       {/* Create Brief Modal */}
       <AnimatePresence>

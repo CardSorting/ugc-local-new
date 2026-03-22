@@ -96,6 +96,26 @@ service cloud.firestore {
     //   - blockedId: string (required)
     //   - createdAt: timestamp (required)
     //
+    // Collection: favorites
+    // Document ID: auto-generated
+    // Fields:
+    //   - userId: string (required)
+    //   - creatorId: string (required)
+    //   - createdAt: timestamp (required)
+    //
+    // Collection: tasks
+    // Document ID: auto-generated
+    // Fields:
+    //   - clientId: string (required)
+    //   - creatorId: string (required)
+    //   - title: string (required)
+    //   - description: string (required)
+    //   - deadline: string (required, ISO format)
+    //   - budget: number (required)
+    //   - status: string (required, enum: ['pending', 'in-progress', 'review', 'completed', 'cancelled'])
+    //   - createdAt: timestamp (required)
+    //   - campaignBriefId: string (optional)
+    //
     // ===============================================================
 
     // ===============================================================
@@ -279,6 +299,28 @@ service cloud.firestore {
              data.createdAt is timestamp && isRecent(data.createdAt);
     }
 
+    function isValidFavorite(data) {
+      return data.keys().hasAll(['userId', 'creatorId', 'createdAt']) &&
+             hasOnlyAllowedFields(['userId', 'creatorId', 'createdAt']) &&
+             data.userId is string && data.userId == request.auth.uid &&
+             data.creatorId is string && data.creatorId.size() < 128 &&
+             data.createdAt is timestamp && isRecent(data.createdAt);
+    }
+
+    function isValidTask(data) {
+      return data.keys().hasAll(['clientId', 'creatorId', 'title', 'description', 'deadline', 'budget', 'status', 'createdAt']) &&
+             hasOnlyAllowedFields(['clientId', 'creatorId', 'title', 'description', 'deadline', 'budget', 'status', 'createdAt', 'campaignBriefId']) &&
+             data.clientId is string && data.clientId.size() < 128 &&
+             data.creatorId is string && data.creatorId.size() < 128 &&
+             data.title is string && data.title.size() > 0 && data.title.size() < 200 &&
+             data.description is string && data.description.size() < 5000 &&
+             data.deadline is string && isValidDateString(data.deadline) &&
+             data.budget is number && data.budget >= 0 &&
+             data.status in ['pending', 'in-progress', 'review', 'completed', 'cancelled'] &&
+             data.createdAt is timestamp && isRecent(data.createdAt) &&
+             (!('campaignBriefId' in data) || (data.campaignBriefId is string && data.campaignBriefId.size() < 128));
+    }
+
     function isBlocked(blockerId, blockedId) {
       return exists(/databases/$(database)/documents/blocks/$(blockerId + '_' + blockedId));
     }
@@ -385,10 +427,26 @@ service cloud.firestore {
     }
     
     match /bookings/{bookingId} {
-      allow read: if isAuthenticated() && (request.auth.uid == resource.data.clientId || request.auth.uid == resource.data.creatorId || isAdmin());
+      // Allow all authenticated users to read bookings to check for availability/conflicts
+      allow read: if isAuthenticated();
       allow create: if isAuthenticated() && request.auth.uid == request.resource.data.clientId && isValidBooking(request.resource.data);
       allow update: if isAuthenticated() && (request.auth.uid == resource.data.clientId || request.auth.uid == resource.data.creatorId || isAdmin()) && isValidBooking(request.resource.data);
       allow delete: if isAdmin();
+    }
+
+    match /favorites/{favoriteId} {
+      allow read: if isAuthenticated() && (resource == null || resource.data.userId == request.auth.uid);
+      allow create: if isAuthenticated() && request.auth.uid == request.resource.data.userId && isValidFavorite(request.resource.data);
+      allow delete: if isAuthenticated() && resource.data.userId == request.auth.uid;
+    }
+
+    match /tasks/{taskId} {
+      allow read: if isAuthenticated() && (request.auth.uid == resource.data.clientId || request.auth.uid == resource.data.creatorId || isAdmin());
+      allow create: if isAuthenticated() && request.auth.uid == request.resource.data.clientId && isValidTask(request.resource.data);
+      allow update: if isAuthenticated() && (request.auth.uid == resource.data.clientId || request.auth.uid == resource.data.creatorId || isAdmin()) && 
+                    isValidTask(request.resource.data) &&
+                    areImmutableFieldsUnchanged(['clientId', 'creatorId', 'createdAt']);
+      allow delete: if isAdmin() || (isAuthenticated() && request.auth.uid == resource.data.clientId);
     }
   }
 }
