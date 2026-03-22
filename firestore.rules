@@ -170,7 +170,7 @@ service cloud.firestore {
     // ===============================================================
     function isValidUser(data) {
       return data.keys().hasAll(['uid', 'email', 'role']) &&
-             hasOnlyAllowedFields(['uid', 'email', 'role', 'displayName', 'photoURL', 'category', 'popularity', 'city', 'bio', 'rating', 'phone', 'portfolioUrl', 'socialHandle']) &&
+             hasOnlyAllowedFields(['uid', 'email', 'role', 'displayName', 'photoURL', 'category', 'popularity', 'city', 'bio', 'rating', 'phone', 'portfolioUrl', 'socialHandle', 'latitude', 'longitude']) &&
              data.uid is string && data.uid.size() > 0 && data.uid.size() < 128 &&
              isValidEmail(data.email) && data.email.size() < 256 &&
              data.role in ['client', 'creator', 'admin'] &&
@@ -183,7 +183,9 @@ service cloud.firestore {
              (!('rating' in data) || (data.rating is number)) &&
              (!('phone' in data) || (data.phone is string && data.phone.size() < 20)) &&
              (!('portfolioUrl' in data) || (data.portfolioUrl is string)) &&
-             (!('socialHandle' in data) || (data.socialHandle is string && data.socialHandle.size() < 100));
+             (!('socialHandle' in data) || (data.socialHandle is string && data.socialHandle.size() < 100)) &&
+             (!('latitude' in data) || (data.latitude is number)) &&
+             (!('longitude' in data) || (data.longitude is number));
     }
 
     function isValidAdTemplate(data) {
@@ -321,6 +323,19 @@ service cloud.firestore {
              (!('campaignBriefId' in data) || (data.campaignBriefId is string && data.campaignBriefId.size() < 128));
     }
 
+    function isValidPitch(data) {
+      return data.keys().hasAll(['creatorId', 'clientId', 'title', 'description', 'budget', 'status', 'createdAt']) &&
+             hasOnlyAllowedFields(['creatorId', 'clientId', 'briefId', 'title', 'description', 'budget', 'status', 'createdAt']) &&
+             data.creatorId is string && data.creatorId.size() < 128 &&
+             data.clientId is string && data.clientId.size() < 128 &&
+             (!('briefId' in data) || (data.briefId is string && data.briefId.size() < 128)) &&
+             data.title is string && data.title.size() > 0 && data.title.size() < 200 &&
+             data.description is string && data.description.size() < 5000 &&
+             data.budget is number && data.budget >= 0 &&
+             data.status in ['pending', 'accepted', 'rejected', 'countered'] &&
+             data.createdAt is timestamp && isRecent(data.createdAt);
+    }
+
     function isBlocked(blockerId, blockedId) {
       return exists(/databases/$(database)/documents/blocks/$(blockerId + '_' + blockedId));
     }
@@ -447,6 +462,15 @@ service cloud.firestore {
                     isValidTask(request.resource.data) &&
                     areImmutableFieldsUnchanged(['clientId', 'creatorId', 'createdAt']);
       allow delete: if isAdmin() || (isAuthenticated() && request.auth.uid == resource.data.clientId);
+    }
+
+    match /pitches/{pitchId} {
+      allow read: if isAuthenticated() && (request.auth.uid == resource.data.creatorId || request.auth.uid == resource.data.clientId || isAdmin());
+      allow create: if isAuthenticated() && request.auth.uid == request.resource.data.creatorId && isValidPitch(request.resource.data);
+      allow update: if isAuthenticated() && (request.auth.uid == resource.data.creatorId || request.auth.uid == resource.data.clientId || isAdmin()) && 
+                    isValidPitch(request.resource.data) &&
+                    areImmutableFieldsUnchanged(['creatorId', 'clientId', 'createdAt']);
+      allow delete: if isAdmin() || (isAuthenticated() && request.auth.uid == resource.data.creatorId);
     }
   }
 }

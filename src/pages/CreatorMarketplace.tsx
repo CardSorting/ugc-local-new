@@ -28,10 +28,12 @@ import {
   createNotification,
   getBookingsByDateRange,
   toggleFavorite,
-  getUserFavorites
+  getUserFavorites,
+  subscribeToUser
 } from '../firebaseService';
 import { User, AdTemplate, Booking, Favorite } from '../types';
 import { format } from 'date-fns';
+import { calculateDistance } from '../utils/geo';
 
 const CreatorMarketplace: React.FC = () => {
   const [user, setUser] = useState(auth.currentUser);
@@ -51,6 +53,9 @@ const CreatorMarketplace: React.FC = () => {
   const [dateFilter, setDateFilter] = useState<string>('');
   const [allBookingsForFilter, setAllBookingsForFilter] = useState<Booking[]>([]);
   const [favorites, setFavorites] = useState<Favorite[]>([]);
+  const [currentUserProfile, setCurrentUserProfile] = useState<User | null>(null);
+  const [maxDistance, setMaxDistance] = useState<number>(100); // Default 100km
+  const [useDistanceFilter, setUseDistanceFilter] = useState(false);
 
   const categories = ['All', 'Lifestyle', 'Tech', 'Fashion', 'Food', 'Travel', 'Fitness'];
 
@@ -83,9 +88,19 @@ const CreatorMarketplace: React.FC = () => {
       const unsubscribe = getUserFavorites(user.uid, (data) => {
         setFavorites(data);
       });
-      return () => unsubscribe();
+      
+      // Fetch current user profile for location
+      const unsubscribeProfile = subscribeToUser(user.uid, (data) => {
+        setCurrentUserProfile(data);
+      });
+
+      return () => {
+        unsubscribe();
+        unsubscribeProfile();
+      };
     } else {
       setFavorites([]);
+      setCurrentUserProfile(null);
     }
   }, [user]);
 
@@ -123,6 +138,19 @@ const CreatorMarketplace: React.FC = () => {
     if (dateFilter) {
       const busyCreatorIds = new Set(allBookingsForFilter.map(b => b.creatorId));
       result = result.filter(c => !busyCreatorIds.has(c.uid));
+    }
+
+    if (useDistanceFilter && currentUserProfile?.latitude && currentUserProfile?.longitude) {
+      result = result.filter(c => {
+        if (!c.latitude || !c.longitude) return false;
+        const dist = calculateDistance(
+          currentUserProfile.latitude!,
+          currentUserProfile.longitude!,
+          c.latitude,
+          c.longitude
+        );
+        return dist <= maxDistance;
+      });
     }
 
     // Sorting
@@ -288,6 +316,31 @@ const CreatorMarketplace: React.FC = () => {
                 <option value="popularity">Popularity</option>
                 <option value="rating">Highest Rating</option>
               </select>
+            </div>
+            <div className="flex items-center gap-2 bg-white border border-stone-200 rounded-xl px-3 py-2">
+              <MapPin className="w-4 h-4 text-stone-400" />
+              <div className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={useDistanceFilter}
+                  onChange={(e) => setUseDistanceFilter(e.target.checked)}
+                  className="w-4 h-4 accent-emerald-600"
+                />
+                <span className="text-sm text-stone-600">Near me</span>
+                {useDistanceFilter && (
+                  <select
+                    value={maxDistance}
+                    onChange={(e) => setMaxDistance(Number(e.target.value))}
+                    className="bg-transparent text-xs text-stone-600 outline-none cursor-pointer"
+                  >
+                    <option value={10}>10km</option>
+                    <option value={25}>25km</option>
+                    <option value={50}>50km</option>
+                    <option value={100}>100km</option>
+                    <option value={500}>500km</option>
+                  </select>
+                )}
+              </div>
             </div>
           </div>
         </div>

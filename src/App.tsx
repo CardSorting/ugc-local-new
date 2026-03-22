@@ -15,12 +15,29 @@ import AdminDashboardPage from './pages/AdminDashboardPage';
 import ApplyPage from './pages/ApplyPage';
 import MessagesPage from './pages/MessagesPage';
 import CreatorMarketplace from './pages/CreatorMarketplace';
+import ClientMarketplace from './pages/ClientMarketplace';
 import DashboardRedirect from './components/DashboardRedirect';
-import { testConnection } from './firebaseService';
+import { auth } from './firebase';
+import { onAuthStateChanged } from 'firebase/auth';
+import { useState } from 'react';
+import { User } from './types';
+import { testConnection, subscribeToUser } from './firebaseService';
 
 export default function App() {
+  const [user, setUser] = useState<User | null>(null);
+
   useEffect(() => {
     testConnection();
+    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
+      if (firebaseUser) {
+        subscribeToUser(firebaseUser.uid, (profile) => {
+          setUser(profile);
+        });
+      } else {
+        setUser(null);
+      }
+    });
+    return () => unsubscribe();
   }, []);
 
   return (
@@ -37,6 +54,7 @@ export default function App() {
             <Route path="/creator-dashboard" element={<CreatorDashboardPage />} />
             <Route path="/admin" element={<AdminDashboardPage />} />
             <Route path="/marketplace" element={<CreatorMarketplace />} />
+            <Route path="/business-marketplace" element={user ? <ClientMarketplace currentUser={user} /> : <HomePage />} />
             <Route path="/dashboard-redirect" element={<DashboardRedirect />} />
           </Routes>
         </main>

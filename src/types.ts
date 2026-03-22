@@ -12,6 +12,20 @@ export interface User {
   phone?: string;
   portfolioUrl?: string;
   socialHandle?: string;
+  latitude?: number;
+  longitude?: number;
+}
+
+export interface Pitch {
+  id?: string;
+  creatorId: string;
+  clientId: string;
+  briefId?: string;
+  title: string;
+  description: string;
+  budget: number;
+  status: 'pending' | 'accepted' | 'rejected' | 'countered';
+  createdAt: any;
 }
 
 export interface AdTemplate {

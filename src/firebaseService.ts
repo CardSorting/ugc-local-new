@@ -1,5 +1,5 @@
 import { auth, db, googleProvider, signInWithPopup, signOut, onAuthStateChanged, doc, getDoc, setDoc, collection, addDoc, query, orderBy, onSnapshot, where, getDocFromServer, Timestamp, getDocs, limit, updateDoc, deleteDoc } from './firebase';
-import { User, Lead, CreatorApplication, Payment, CampaignBrief, Notification, Chat, Message, Block, AdTemplate, Booking, Favorite, Task } from './types';
+import { User, Lead, CreatorApplication, Payment, CampaignBrief, Notification, Chat, Message, Block, AdTemplate, Booking, Favorite, Task, Pitch } from './types';
 
 export enum OperationType {
   CREATE = 'create',
@@ -967,6 +967,98 @@ export const getUserFavorites = (userId: string, callback: (favorites: Favorite[
   return onSnapshot(q, (snapshot) => {
     const favorites = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Favorite));
     callback(favorites);
+  }, (error) => handleFirestoreError(error, OperationType.LIST, path));
+};
+
+export const createPitch = async (pitchData: Omit<Pitch, 'id' | 'createdAt' | 'status'>) => {
+  const path = 'pitches';
+  try {
+    const pitch: Omit<Pitch, 'id'> = {
+      ...pitchData,
+      createdAt: Timestamp.now(),
+      status: 'pending'
+    };
+    const docRef = await addDoc(collection(db, path), pitch);
+
+    // Notify client
+    await createNotification({
+      uid: pitchData.clientId,
+      title: 'New Pitch Received',
+      message: `A creator has sent you a new pitch: ${pitchData.title}`,
+      type: 'info',
+      read: false,
+      createdAt: Timestamp.now(),
+      link: '/dashboard'
+    });
+
+    return docRef.id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+};
+
+export const getClientPitches = (clientId: string, callback: (pitches: Pitch[]) => void) => {
+  const path = 'pitches';
+  const q = query(collection(db, path), where('clientId', '==', clientId), orderBy('createdAt', 'desc'));
+  return onSnapshot(q, (snapshot) => {
+    const pitches = snapshot.docs.map(doc => {
+      const data = doc.data();
+      return { 
+        id: doc.id, 
+        ...data,
+        createdAt: data.createdAt?.toDate?.()?.toISOString() || data.createdAt
+      } as Pitch;
+    });
+    callback(pitches);
+  }, (error) => handleFirestoreError(error, OperationType.LIST, path));
+};
+
+export const getCreatorPitches = (creatorId: string, callback: (pitches: Pitch[]) => void) => {
+  const path = 'pitches';
+  const q = query(collection(db, path), where('creatorId', '==', creatorId), orderBy('createdAt', 'desc'));
+  return onSnapshot(q, (snapshot) => {
+    const pitches = snapshot.docs.map(doc => {
+      const data = doc.data();
+      return { 
+        id: doc.id, 
+        ...data,
+        createdAt: data.createdAt?.toDate?.()?.toISOString() || data.createdAt
+      } as Pitch;
+    });
+    callback(pitches);
+  }, (error) => handleFirestoreError(error, OperationType.LIST, path));
+};
+
+export const updatePitchStatus = async (pitchId: string, status: Pitch['status']) => {
+  const path = `pitches/${pitchId}`;
+  try {
+    const pitchRef = doc(db, 'pitches', pitchId);
+    const pitchDoc = await getDoc(pitchRef);
+    await updateDoc(pitchRef, { status });
+
+    if (pitchDoc.exists()) {
+      const pitchData = pitchDoc.data() as Pitch;
+      await createNotification({
+        uid: pitchData.creatorId,
+        title: 'Pitch Update',
+        message: `Your pitch "${pitchData.title}" has been ${status}.`,
+        type: status === 'accepted' ? 'success' : status === 'rejected' ? 'error' : 'info',
+        read: false,
+        createdAt: Timestamp.now(),
+        link: '/creator-dashboard'
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+};
+
+export const getClients = (callback: (clients: User[]) => void) => {
+  const path = 'users';
+  const q = query(collection(db, path), where('role', '==', 'client'));
+  return onSnapshot(q, (snapshot) => {
+    const clients = snapshot.docs.map(doc => ({ uid: doc.id, ...doc.data() } as User));
+    callback(clients);
   }, (error) => handleFirestoreError(error, OperationType.LIST, path));
 };
 

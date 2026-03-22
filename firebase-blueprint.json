@@ -14,7 +14,12 @@
         "popularity": { "type": "number", "description": "Follower count or popularity score" },
         "city": { "type": "string", "description": "User's city" },
         "bio": { "type": "string", "description": "User's bio" },
-        "rating": { "type": "number", "description": "User's rating" }
+        "rating": { "type": "number", "description": "User's rating" },
+        "latitude": { "type": "number", "description": "User's latitude for distance filtering" },
+        "longitude": { "type": "number", "description": "User's longitude for distance filtering" },
+        "phone": { "type": "string", "description": "User's phone number" },
+        "portfolioUrl": { "type": "string", "description": "Creator's portfolio URL" },
+        "socialHandle": { "type": "string", "description": "Creator's social handle" }
       },
       "required": ["uid", "email"]
     },
@@ -187,6 +192,22 @@
         "campaignBriefId": { "type": "string", "description": "Optional brief ID this task is linked to" }
       },
       "required": ["clientId", "creatorId", "title", "description", "deadline", "budget", "status", "createdAt"]
+    },
+    "Pitch": {
+      "title": "Pitch",
+      "description": "A pitch from a creator to a business for services.",
+      "type": "object",
+      "properties": {
+        "creatorId": { "type": "string", "description": "User ID of the creator who sent the pitch" },
+        "clientId": { "type": "string", "description": "User ID of the client who received the pitch" },
+        "briefId": { "type": "string", "description": "Optional brief ID this pitch is for" },
+        "title": { "type": "string", "description": "Pitch title" },
+        "description": { "type": "string", "description": "Pitch description" },
+        "budget": { "type": "number", "description": "Proposed budget" },
+        "status": { "type": "string", "enum": ["pending", "accepted", "rejected", "countered"], "description": "Pitch status" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "When the pitch was created" }
+      },
+      "required": ["creatorId", "clientId", "title", "description", "budget", "status", "createdAt"]
     }
   },
   "firestore": {
@@ -241,6 +262,10 @@
     "/tasks/{taskId}": {
       "schema": "Task",
       "description": "Creator task records"
+    },
+    "/pitches/{pitchId}": {
+      "schema": "Pitch",
+      "description": "Creator pitch records"
     }
   }
 }

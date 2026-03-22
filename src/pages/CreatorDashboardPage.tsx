@@ -1,10 +1,10 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { auth, db } from '../firebase';
 import { onAuthStateChanged } from 'firebase/auth';
 import { motion, AnimatePresence } from 'motion/react';
-import { LayoutDashboard, Video, DollarSign, User as UserIcon, Settings, LogIn, Clock, CheckCircle2, XCircle, AlertCircle, ExternalLink, Calendar, Briefcase, CheckSquare } from 'lucide-react';
-import { signIn, getCreatorApplications, getCreatorPayments, subscribeToUser, getCampaignBriefs, applyToBrief, updateUser, getCreatorBookings, getAllAdTemplates, getCreatorTasks, updateTaskStatus } from '../firebaseService';
-import { CreatorApplication, Payment, User, CampaignBrief, Booking, AdTemplate, Task } from '../types';
+import { LayoutDashboard, Video, DollarSign, User as UserIcon, Settings, LogIn, Clock, CheckCircle2, XCircle, AlertCircle, ExternalLink, Calendar, Briefcase, CheckSquare, Send, MapPin, Activity } from 'lucide-react';
+import { signIn, getCreatorApplications, getCreatorPayments, subscribeToUser, getCampaignBriefs, applyToBrief, updateUser, getCreatorBookings, getAllAdTemplates, getCreatorTasks, updateTaskStatus, getCreatorPitches, getUserChats } from '../firebaseService';
+import { CreatorApplication, Payment, User, CampaignBrief, Booking, AdTemplate, Task, Pitch, Chat } from '../types';
 import { Link } from 'react-router-dom';
 import { CAMPAIGN_TEMPLATES } from '../constants';
 import { Globe, Clock as ClockIcon, Package, CheckCircle, MessageSquare, ChevronLeft, ChevronRight } from 'lucide-react';
@@ -22,7 +22,8 @@ import {
   isToday,
   parseISO,
   isAfter,
-  startOfToday
+  startOfToday,
+  formatDistanceToNow
 } from 'date-fns';
 import MessageButton from '../components/MessageButton';
 import CalendarView from '../components/CalendarView';
@@ -37,11 +38,14 @@ export default function CreatorDashboardPage() {
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [templates, setTemplates] = useState<AdTemplate[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
-  const [activeTab, setActiveTab] = useState<'overview' | 'briefs' | 'applications' | 'payments' | 'profile' | 'calendar' | 'tasks'>('overview');
+  const [pitches, setPitches] = useState<Pitch[]>([]);
+  const [chats, setChats] = useState<Chat[]>([]);
+  const [activeTab, setActiveTab] = useState<'overview' | 'briefs' | 'applications' | 'payments' | 'profile' | 'calendar' | 'tasks' | 'pitches'>('overview');
   const [applyingId, setApplyingId] = useState<string | null>(null);
   const [selectedPlatform, setSelectedPlatform] = useState<string>('All');
   const [isEditingProfile, setIsEditingProfile] = useState(false);
   const [isSavingProfile, setIsSavingProfile] = useState(false);
+  const [isGeocoding, setIsGeocoding] = useState(false);
   const [profileForm, setProfileForm] = useState({
     displayName: '',
     bio: '',
@@ -49,7 +53,9 @@ export default function CreatorDashboardPage() {
     category: '',
     phone: '',
     portfolioUrl: '',
-    socialHandle: ''
+    socialHandle: '',
+    latitude: undefined as number | undefined,
+    longitude: undefined as number | undefined
   });
 
   useEffect(() => {
@@ -61,10 +67,55 @@ export default function CreatorDashboardPage() {
         category: userData.category || '',
         phone: userData.phone || '',
         portfolioUrl: userData.portfolioUrl || '',
-        socialHandle: userData.socialHandle || ''
+        socialHandle: userData.socialHandle || '',
+        latitude: userData.latitude,
+        longitude: userData.longitude
       });
     }
   }, [userData]);
+
+  const handleSetLocation = () => {
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (position) => {
+          setProfileForm(prev => ({
+            ...prev,
+            latitude: position.coords.latitude,
+            longitude: position.coords.longitude
+          }));
+        },
+        (error) => {
+          console.error('Error getting location:', error);
+          alert('Failed to get your location. Please ensure location permissions are granted.');
+        }
+      );
+    } else {
+      alert('Geolocation is not supported by your browser.');
+    }
+  };
+
+  const handleGeocode = async () => {
+    if (!profileForm.city.trim()) return;
+    
+    setIsGeocoding(true);
+    try {
+      const response = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(profileForm.city)}&limit=1`);
+      const data = await response.json();
+      
+      if (data && data.length > 0) {
+        const { lat, lon } = data[0];
+        setProfileForm(prev => ({
+          ...prev,
+          latitude: parseFloat(lat),
+          longitude: parseFloat(lon)
+        }));
+      }
+    } catch (error) {
+      console.error('Geocoding error:', error);
+    } finally {
+      setIsGeocoding(false);
+    }
+  };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -103,6 +154,10 @@ export default function CreatorDashboardPage() {
       const unsubBookings = getCreatorBookings(user.uid, setBookings);
       const unsubTemplates = getAllAdTemplates(setTemplates);
       const unsubTasks = getCreatorTasks(user.uid, setTasks);
+      const unsubPitches = getCreatorPitches(user.uid, setPitches);
+      const unsubChats = getUserChats(user.uid, (data) => {
+        setChats(data);
+      });
       
       return () => {
         unsubUser();
@@ -112,9 +167,67 @@ export default function CreatorDashboardPage() {
         unsubBookings();
         unsubTemplates();
         unsubTasks();
+        unsubPitches();
+        unsubChats();
       };
     }
   }, [user]);
+
+  const recentActivity = useMemo(() => {
+    const activities: any[] = [];
+
+    // Add applications
+    applications.forEach(app => {
+      activities.push({
+        id: app.id,
+        type: 'application',
+        title: 'Application Update',
+        description: `Your application to a brief is ${app.status}.`,
+        date: (app.createdAt as any)?.toDate?.() || new Date(app.createdAt),
+        status: app.status
+      });
+    });
+
+    // Add tasks
+    tasks.forEach(task => {
+      activities.push({
+        id: task.id,
+        type: 'task',
+        title: 'Task Assigned',
+        description: `New task: ${task.title}`,
+        date: (task.createdAt as any)?.toDate?.() || new Date(task.createdAt),
+        status: task.status
+      });
+    });
+
+    // Add pitches
+    pitches.forEach(pitch => {
+      activities.push({
+        id: pitch.id,
+        type: 'pitch',
+        title: 'Pitch Update',
+        description: `Your pitch "${pitch.title}" is ${pitch.status}.`,
+        date: (pitch.createdAt as any)?.toDate?.() || new Date(pitch.createdAt),
+        status: pitch.status
+      });
+    });
+
+    // Add messages
+    chats.forEach(chat => {
+      if (chat.lastMessage) {
+        activities.push({
+          id: chat.id,
+          type: 'message',
+          title: 'New Message',
+          description: chat.lastMessage,
+          date: (chat.lastMessageAt as any)?.toDate?.() || new Date(chat.lastMessageAt as string),
+          status: 'unread'
+        });
+      }
+    });
+
+    return activities.sort((a, b) => b.date.getTime() - a.date.getTime()).slice(0, 5);
+  }, [applications, tasks, pitches, chats]);
 
   const handleApply = async (briefId: string) => {
     if (!userData || !briefId) return;
@@ -227,6 +340,7 @@ export default function CreatorDashboardPage() {
               { id: 'applications', label: 'My Applications' },
               { id: 'payments', label: 'Payments' },
               { id: 'tasks', label: 'Tasks' },
+              { id: 'pitches', label: 'My Pitches' },
               { id: 'profile', label: 'Profile' },
               { id: 'calendar', label: 'Calendar' }
             ].map((tab) => (
@@ -284,11 +398,11 @@ export default function CreatorDashboardPage() {
                   <div className="text-sm font-mono text-zinc-500 uppercase tracking-wider">Applications</div>
                 </div>
                 <div className="bg-zinc-900 border border-zinc-800 p-8 rounded-[32px]">
-                  <div className="w-10 h-10 bg-emerald-500/10 rounded-xl flex items-center justify-center text-emerald-500 mb-4">
-                    <CheckSquare className="w-5 h-5" />
+                  <div className="w-10 h-10 bg-indigo-500/10 rounded-xl flex items-center justify-center text-indigo-500 mb-4">
+                    <Send className="w-5 h-5" />
                   </div>
-                  <div className="text-4xl font-display text-white mb-1">{tasks.filter(t => t.status !== 'completed' && t.status !== 'cancelled').length}</div>
-                  <div className="text-sm font-mono text-zinc-500 uppercase tracking-wider">Active Tasks</div>
+                  <div className="text-4xl font-display text-white mb-1">{pitches.length}</div>
+                  <div className="text-sm font-mono text-zinc-500 uppercase tracking-wider">Pitches Sent</div>
                 </div>
               </div>
 
@@ -365,6 +479,43 @@ export default function CreatorDashboardPage() {
                           </div>
                         </div>
                       ))
+                    )}
+                  </div>
+                </div>
+
+                <div className="bg-zinc-900 border border-zinc-800 rounded-[32px] overflow-hidden">
+                  <div className="p-8 border-b border-zinc-800 flex items-center justify-between">
+                    <h2 className="text-xl font-bold">Recent Activity</h2>
+                    <Activity className="w-5 h-5 text-zinc-500" />
+                  </div>
+                  <div className="p-8 space-y-6">
+                    {recentActivity.map((activity, i) => (
+                      <div key={i} className="flex items-start space-x-4">
+                        <div className={`w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 ${
+                          activity.type === 'application' ? 'bg-blue-500/10 text-blue-500' :
+                          activity.type === 'task' ? 'bg-emerald-500/10 text-emerald-500' :
+                          activity.type === 'pitch' ? 'bg-purple-500/10 text-purple-500' :
+                          'bg-amber-500/10 text-amber-500'
+                        }`}>
+                          {activity.type === 'application' && <Briefcase className="w-5 h-5" />}
+                          {activity.type === 'task' && <CheckSquare className="w-5 h-5" />}
+                          {activity.type === 'pitch' && <Send className="w-5 h-5" />}
+                          {activity.type === 'message' && <MessageSquare className="w-5 h-5" />}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm text-white font-semibold truncate">{activity.title}</p>
+                          <p className="text-xs text-zinc-400 mt-0.5 line-clamp-1">{activity.description}</p>
+                          <p className="text-[10px] text-zinc-500 mt-1 font-mono uppercase tracking-wider">
+                            {formatDistanceToNow(activity.date, { addSuffix: true })}
+                          </p>
+                        </div>
+                      </div>
+                    ))}
+                    {recentActivity.length === 0 && (
+                      <div className="text-center py-8">
+                        <Activity className="w-12 h-12 text-zinc-800 mx-auto mb-3" />
+                        <p className="text-sm text-zinc-500 italic">No recent activity to show.</p>
+                      </div>
                     )}
                   </div>
                 </div>
@@ -483,6 +634,82 @@ export default function CreatorDashboardPage() {
                               )}
                               <MessageButton 
                                 recipientId={task.clientId} 
+                                currentUserId={user.uid}
+                                className="w-full bg-zinc-900 hover:bg-zinc-800 text-zinc-400 py-4 rounded-2xl font-bold transition-all border border-zinc-800 flex items-center justify-center space-x-2"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </motion.div>
+          )}
+
+          {activeTab === 'pitches' && (
+            <motion.div
+              key="pitches"
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -20 }}
+            >
+              <div className="bg-zinc-900 border border-zinc-800 rounded-[32px] overflow-hidden">
+                <div className="p-8 border-b border-zinc-800 flex items-center justify-between">
+                  <h2 className="text-2xl font-bold">Your Pitches</h2>
+                  <Link 
+                    to="/business-marketplace"
+                    className="flex items-center space-x-2 text-sm text-emerald-500 hover:text-emerald-400 font-bold"
+                  >
+                    <Send className="w-4 h-4" />
+                    <span>Find Businesses to Pitch</span>
+                  </Link>
+                </div>
+                <div className="p-8">
+                  {pitches.length === 0 ? (
+                    <div className="text-center py-20">
+                      <Send className="w-16 h-16 text-zinc-800 mx-auto mb-6" />
+                      <h3 className="text-xl font-bold text-white mb-2">No pitches sent yet</h3>
+                      <p className="text-zinc-500 mb-8">Start pitching your services to businesses in the marketplace.</p>
+                      <Link to="/business-marketplace" className="bg-emerald-600 hover:bg-emerald-500 text-white px-8 py-3 rounded-xl font-bold transition-all">
+                        Browse Businesses
+                      </Link>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 gap-6">
+                      {pitches.map((pitch) => (
+                        <div key={pitch.id} className="p-8 bg-zinc-950 rounded-[32px] border border-zinc-800 group">
+                          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-8">
+                            <div className="flex-grow">
+                              <div className="flex items-center space-x-3 mb-4">
+                                <span className={`px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-widest ${
+                                  pitch.status === 'accepted' ? 'bg-emerald-500/10 text-emerald-500' :
+                                  pitch.status === 'pending' ? 'bg-amber-500/10 text-amber-500' :
+                                  pitch.status === 'rejected' ? 'bg-red-500/10 text-red-500' :
+                                  'bg-blue-500/10 text-blue-500'
+                                }`}>
+                                  {pitch.status}
+                                </span>
+                                <span className="text-zinc-600 text-xs font-mono">ID: {pitch.id?.slice(0, 8)}</span>
+                              </div>
+                              <h3 className="text-2xl font-bold text-white mb-3">{pitch.title}</h3>
+                              <p className="text-zinc-400 mb-6 leading-relaxed max-w-3xl">{pitch.description}</p>
+                              
+                              <div className="flex flex-wrap gap-8">
+                                <div className="space-y-1">
+                                  <div className="text-[10px] font-mono uppercase tracking-widest text-zinc-500">Proposed Budget</div>
+                                  <div className="text-xl font-bold text-white">${pitch.budget}</div>
+                                </div>
+                                <div className="space-y-1">
+                                  <div className="text-[10px] font-mono uppercase tracking-widest text-zinc-500">Sent On</div>
+                                  <div className="text-xl font-bold text-white">{new Date(pitch.createdAt).toLocaleDateString()}</div>
+                                </div>
+                              </div>
+                            </div>
+                            <div className="flex flex-col space-y-3 lg:w-48">
+                              <MessageButton 
+                                recipientId={pitch.clientId} 
                                 currentUserId={user.uid}
                                 className="w-full bg-zinc-900 hover:bg-zinc-800 text-zinc-400 py-4 rounded-2xl font-bold transition-all border border-zinc-800 flex items-center justify-center space-x-2"
                               />
@@ -890,12 +1117,29 @@ export default function CreatorDashboardPage() {
                         </div>
                         <div className="space-y-2">
                           <label className="text-xs font-mono uppercase tracking-widest text-zinc-500">City</label>
-                          <input
-                            type="text"
-                            value={profileForm.city}
-                            onChange={(e) => setProfileForm({ ...profileForm, city: e.target.value })}
-                            className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-white focus:border-emerald-500 outline-none transition-all"
-                          />
+                          <div className="flex gap-2">
+                            <input
+                              type="text"
+                              value={profileForm.city}
+                              onChange={(e) => setProfileForm({ ...profileForm, city: e.target.value })}
+                              className="flex-1 bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-white focus:border-emerald-500 outline-none transition-all"
+                              placeholder="e.g. Los Angeles, CA"
+                            />
+                            <button
+                              type="button"
+                              onClick={handleGeocode}
+                              disabled={isGeocoding || !profileForm.city.trim()}
+                              className="px-4 bg-zinc-800 hover:bg-zinc-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-2"
+                              title="Update coordinates from city"
+                            >
+                              {isGeocoding ? (
+                                <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                              ) : (
+                                <Globe className="w-4 h-4" />
+                              )}
+                              <span className="hidden sm:inline">Locate</span>
+                            </button>
+                          </div>
                         </div>
                       </div>
 
@@ -919,6 +1163,26 @@ export default function CreatorDashboardPage() {
                             placeholder="@username"
                           />
                         </div>
+                      </div>
+
+                      <div className="space-y-2">
+                        <label className="text-xs font-mono uppercase tracking-widest text-zinc-500">Location Coordinates</label>
+                        <div className="flex items-center gap-3">
+                          <div className="flex-1 bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-zinc-400 text-sm">
+                            {profileForm.latitude && profileForm.longitude 
+                              ? `${profileForm.latitude.toFixed(4)}, ${profileForm.longitude.toFixed(4)}`
+                              : 'Coordinates not set'}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={handleSetLocation}
+                            className="px-4 py-3 bg-zinc-800 hover:bg-zinc-700 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-2"
+                          >
+                            <MapPin className="w-4 h-4" />
+                            <span>Set Current</span>
+                          </button>
+                        </div>
+                        <p className="text-[10px] text-zinc-500">Setting your location enables distance-based filtering in the marketplace.</p>
                       </div>
 
                       <div className="space-y-2">
